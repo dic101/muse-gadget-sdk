@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "sp1_count.h"
+#include "sp1_gesture.h"
 
 static int failures;
 #define CHECK(cond, msg) do { \
@@ -130,6 +131,28 @@ int main(void)
     ev = sp1_workout_update(&w, 2000, t + SP1_AUTO_END_MS, &ended);
     CHECK((ev & SP1_EV_SESSION_END) && ended.count == 7 && !ended.discarded,
           "auto-end keeps 7, handling sample not counted");
+
+
+    /* Slice 3.1 gesture classifier. */
+    CHECK(sp1_gesture_classify(5, -120, 300) == SP1_GESTURE_SWIPE_UP,
+          "swipe up starts");
+    CHECK(sp1_gesture_classify(-8, 90, 250) == SP1_GESTURE_SWIPE_DOWN,
+          "swipe down stops");
+    CHECK(sp1_gesture_classify(3, -4, 120) == SP1_GESTURE_TAP, "tap");
+    CHECK(sp1_gesture_classify(0, -59, 300) == SP1_GESTURE_NONE,
+          "59px up is not a swipe");
+    CHECK(sp1_gesture_classify(0, -60, 800) == SP1_GESTURE_SWIPE_UP,
+          "60px/800ms boundary swipe");
+    CHECK(sp1_gesture_classify(0, -120, 801) == SP1_GESTURE_NONE,
+          "slow drag is not a swipe");
+    CHECK(sp1_gesture_classify(120, -90, 300) == SP1_GESTURE_NONE,
+          "horizontal-dominant is not a vertical swipe");
+    CHECK(sp1_gesture_classify(0, 120, 300) != SP1_GESTURE_TAP,
+          "swipe never also taps");
+    CHECK(sp1_gesture_classify(25, 0, 200) == SP1_GESTURE_NONE,
+          "25px drift is not a tap");
+    CHECK(sp1_gesture_classify(0, 0, 900) == SP1_GESTURE_NONE,
+          "long hold is not a tap");
 
     printf(failures ? "SP1 COUNT TEST: %d FAILURES\n" : "SP1 COUNT TEST: ALL PASS\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

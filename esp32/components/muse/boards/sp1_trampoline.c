@@ -20,6 +20,7 @@
 #include "muse_state.h"   /* wake the screen for the workout overlay */
 #include "muse_ui.h"      /* muse_ui_run_in_lvgl */
 #include "qmi8658_motion.h"
+#include "sp1_gesture.h"
 
 static const char *TAG = "sp1";
 static i2c_master_bus_handle_t s_bus;
@@ -33,20 +34,104 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-/* ---- Workout overlay (LVGL task only) ---- */
+/* ---- Workout overlay + idle swipe catcher (LVGL task only) ----
+ * Slice 3.1 gestures: idle swipe UP from the bottom-edge strip starts
+ * (transparent catcher there only, so stock face tap/hold-PTT and the
+ * vertical volume drag above the strip are untouched); on the overlay
+ * tap = pause/resume, swipe DOWN = stop. A swipe never also taps:
+ * one classifier decides on release. */
 static lv_obj_t *s_overlay;
 static lv_obj_t *s_count_lbl;
 static lv_obj_t *s_timer_lbl;
 static lv_obj_t *s_state_lbl;
+static lv_obj_t *s_overlay_hint;
+static lv_obj_t *s_catcher;
 
-static void overlay_tapped(lv_event_t *e)
+static bool s_gesture_down;
+static lv_point_t s_gesture_start;
+static lv_point_t s_gesture_last;
+static uint32_t s_gesture_t0_ms;
+
+static void gesture_event(lv_event_t *e)
 {
-    (void)e;
-    /* Tap toggles pause/resume. BOOT stays push-to-talk. */
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_obj_t *target = lv_event_get_current_target(e);
+    lv_indev_t *indev = lv_indev_active();
+    lv_point_t pt = {0, 0};
+    if (indev) lv_indev_get_point(indev, &pt);
+
+    if (code == LV_EVENT_PRESSED) {
+        s_gesture_down = true;
+        s_gesture_start = s_gesture_last = pt;
+        s_gesture_t0_ms = now_ms();
+        return;
+    }
+    if (!s_gesture_down) return;
+    if (code == LV_EVENT_PRESSING) {
+        s_gesture_last = pt;
+        return;
+    }
+    if (code == LV_EVENT_PRESS_LOST) {
+        s_gesture_down = false;
+        ESP_LOGI(TAG, "gesture: press lost, ignored");
+        return;
+    }
+    if (code != LV_EVENT_RELEASED) return;
+    s_gesture_down = false;
+    s_gesture_last = pt;
+    int dx = s_gesture_last.x - s_gesture_start.x;
+    int dy = s_gesture_last.y - s_gesture_start.y;
+    uint32_t dt = now_ms() - s_gesture_t0_ms;
+    sp1_gesture_t g = sp1_gesture_classify(dx, dy, dt);
     sp1_status_t st;
     sp1_trampoline_status(&st);
-    if (st.state == SP1_COUNTING) sp1_trampoline_workout_pause();
-    else if (st.state == SP1_PAUSED) sp1_trampoline_workout_resume();
+    ESP_LOGI(TAG, "gesture: %s dx=%d dy=%d dt=%u ms state=%s target=%s",
+             sp1_gesture_name(g), dx, dy, (unsigned)dt,
+             sp1_state_name(st.state),
+             target == s_catcher ? "idle-strip" : "overlay");
+
+    if (target == s_catcher) {
+        if (g == SP1_GESTURE_SWIPE_UP && st.state == SP1_IDLE)
+            sp1_trampoline_workout_start();
+        return;
+    }
+    /* Overlay: tap toggles pause/resume, swipe down stops (same
+     * summary path as trampoline.stop). BOOT stays push-to-talk. */
+    if (g == SP1_GESTURE_SWIPE_DOWN) {
+        if (st.state != SP1_IDLE) sp1_trampoline_workout_stop();
+    } else if (g == SP1_GESTURE_TAP) {
+        if (st.state == SP1_COUNTING) sp1_trampoline_workout_pause();
+        else if (st.state == SP1_PAUSED) sp1_trampoline_workout_resume();
+    }
+}
+
+static void gesture_attach(lv_obj_t *obj)
+{
+    static const lv_event_code_t codes[] = {
+        LV_EVENT_PRESSED, LV_EVENT_PRESSING,
+        LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST,
+    };
+    for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++)
+        lv_obj_add_event_cb(obj, gesture_event, codes[i], NULL);
+}
+
+static void catcher_build(void)
+{
+    s_catcher = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(s_catcher, LV_PCT(100), SP1_GESTURE_EDGE_STRIP_PX);
+    lv_obj_align(s_catcher, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_bg_opa(s_catcher, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_catcher, 0, 0);
+    lv_obj_set_style_pad_all(s_catcher, 0, 0);
+    lv_obj_clear_flag(s_catcher, LV_OBJ_FLAG_SCROLLABLE);
+    gesture_attach(s_catcher);
+
+    lv_obj_t *hint = lv_label_create(s_catcher);
+    lv_label_set_text(hint, "^ swipe up: trampoline");
+    lv_obj_set_style_text_font(hint, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(hint, lv_color_hex(0x5a6b7a), 0);
+    lv_obj_clear_flag(hint, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -6);
 }
 
 static void overlay_build(void)
@@ -58,7 +143,7 @@ static void overlay_build(void)
     lv_obj_set_style_border_width(s_overlay, 0, 0);
     lv_obj_set_style_pad_all(s_overlay, 0, 0);
     lv_obj_clear_flag(s_overlay, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_overlay, overlay_tapped, LV_EVENT_CLICKED, NULL);
+    gesture_attach(s_overlay);
 
     s_state_lbl = lv_label_create(s_overlay);
     lv_obj_set_style_text_font(s_state_lbl, &lv_font_montserrat_20, 0);
@@ -76,12 +161,20 @@ static void overlay_build(void)
     lv_obj_set_style_text_font(s_timer_lbl, &lv_font_montserrat_28, 0);
     lv_obj_set_style_text_color(s_timer_lbl, lv_color_hex(0xffd166), 0);
     lv_obj_align(s_timer_lbl, LV_ALIGN_CENTER, 0, 90);
+
+    s_overlay_hint = lv_label_create(s_overlay);
+    lv_obj_set_style_text_font(s_overlay_hint, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(s_overlay_hint, lv_color_hex(0x5a6b7a), 0);
+    lv_obj_align(s_overlay_hint, LV_ALIGN_BOTTOM_MID, 0, -10);
 }
 
-/* arg: "hide" or "<state> <count> <elapsed_s>" */
+/* arg: "idle" or "<state> <count> <elapsed_s>" */
 static void overlay_update_lvgl(const char *arg)
 {
-    if (strcmp(arg, "hide") == 0) {
+    if (strcmp(arg, "idle") == 0) {
+        if (!s_catcher) catcher_build();
+        lv_obj_clear_flag(s_catcher, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_catcher);
         if (s_overlay) lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -89,10 +182,15 @@ static void overlay_update_lvgl(const char *arg)
     unsigned count = 0, elapsed_s = 0;
     if (sscanf(arg, "%d %u %u", &state, &count, &elapsed_s) != 3) return;
     if (!s_overlay) overlay_build();
+    if (s_catcher) lv_obj_add_flag(s_catcher, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_overlay);
     lv_label_set_text(s_state_lbl,
-                      state == SP1_PAUSED ? "PAUSED - tap to resume"
-                                          : "TRAMPOLINE - tap to pause");
+                      state == SP1_PAUSED ? "PAUSED" : "TRAMPOLINE");
+    lv_label_set_text(s_overlay_hint,
+                      state == SP1_PAUSED
+                          ? "tap resume - swipe down stop"
+                          : "tap pause - swipe down stop");
     lv_label_set_text_fmt(s_count_lbl, "%u", count);
     lv_label_set_text_fmt(s_timer_lbl, "%u:%02u", elapsed_s / 60,
                           elapsed_s % 60);
@@ -107,7 +205,7 @@ static void overlay_post(void)
     sp1_trampoline_status(&st);
     char arg[48];
     if (st.state == SP1_IDLE) {
-        snprintf(arg, sizeof(arg), "hide");
+        snprintf(arg, sizeof(arg), "idle");
     } else {
         snprintf(arg, sizeof(arg), "%d %u %u", (int)st.state,
                  (unsigned)st.count, (unsigned)(st.elapsed_ms / 1000));
@@ -234,7 +332,9 @@ static void trampoline_task(void *arg)
     }
     ESP_LOGI(TAG, "workout service ready: idle, +/-4g 125Hz ODR, "
                   "arm<0.80g count>1.40g lockout 300ms auto-end 20s discard<5; "
-                  "trampoline.start/stop/pause/resume/status/history");
+                  "trampoline.start/stop/pause/resume/status/history; "
+                  "swipe up (bottom strip) start, tap pause/resume, "
+                  "swipe down stop");
     uint32_t last_rest_log_ms = 0;
     uint32_t last_overlay_ms = 0;
     uint32_t i2c_errors = 0;
@@ -276,6 +376,7 @@ static void trampoline_task(void *arg)
         }
         if (state == SP1_IDLE && now - last_rest_log_ms >= 5000) {
             last_rest_log_ms = now;
+            overlay_post();  /* idle catcher/hint, once UI is up */
             ESP_LOGI(TAG, "rest mag %d mg (x %d y %d z %d)", (int)mag, a.x, a.y, a.z);
         }
     }
