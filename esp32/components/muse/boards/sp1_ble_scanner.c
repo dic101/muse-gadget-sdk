@@ -12,6 +12,8 @@
  * line per cycle plus first sightings (tag sp1-ble). */
 #include "sp1_ble_scanner.h"
 #include <string.h>
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -33,7 +35,9 @@ static SemaphoreHandle_t s_scan_done;
 static bool s_enabled;
 static bool s_scanning_now;
 static bool s_paused_workout;
-static sp1_ble_device_t s_table[SP1_BLE_TABLE_MAX];
+/* PSRAM: internal RAM is the scarce resource on this board
+ * (observer buffers + I2S DMA); the table is ~3.3 KB. */
+EXT_RAM_BSS_ATTR static sp1_ble_device_t s_table[SP1_BLE_TABLE_MAX];
 static int s_table_n;
 static uint32_t s_devices_total;
 static uint32_t s_reports_total;
@@ -42,7 +46,7 @@ static uint32_t s_last_scan_s;
 /* Addrs seen in the burst in flight (for seen_count + new-device log).
  * Only the NimBLE host task (scan_event) and scanner task touch it,
  * never concurrently: the burst is over before the task reads it. */
-static uint8_t s_cycle_addrs[SP1_BLE_TABLE_MAX][6];
+EXT_RAM_BSS_ATTR static uint8_t s_cycle_addrs[SP1_BLE_TABLE_MAX][6];
 static int s_cycle_n;
 static uint32_t s_cycle_reports;
 
@@ -259,7 +263,7 @@ esp_err_t sp1_ble_scanner_start(void)
     s_lock = xSemaphoreCreateMutex();
     s_scan_done = xSemaphoreCreateBinary();
     if (!s_lock || !s_scan_done) return ESP_FAIL;
-    return xTaskCreatePinnedToCore(scanner_task, "sp1_ble", 6144, NULL, 4,
+    return xTaskCreatePinnedToCore(scanner_task, "sp1_ble", 4096, NULL, 4,
                                    NULL, 1) == pdPASS ? ESP_OK : ESP_FAIL;
 }
 
@@ -306,8 +310,12 @@ void sp1_ble_scanner_status(sp1_ble_status_t *out)
 
 int sp1_ble_scanner_recent(sp1_ble_device_t *out, int max)
 {
-    /* Copy under lock, sort copy by last_seen desc (insertion, n<=64). */
-    static sp1_ble_device_t tmp[SP1_BLE_TABLE_MAX];
+    /* Copy under lock, sort copy by last_seen desc (insertion, n<=64).
+     * PSRAM heap, not a static: another ~3.3 KB of internal BSS is
+     * what starved I2S DMA at audio init. */
+    sp1_ble_device_t *tmp = heap_caps_malloc(
+        SP1_BLE_TABLE_MAX * sizeof(tmp[0]), MALLOC_CAP_SPIRAM);
+    if (!tmp) return 0;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int n = s_table_n;
     memcpy(tmp, s_table, n * sizeof(tmp[0]));
@@ -323,5 +331,6 @@ int sp1_ble_scanner_recent(sp1_ble_device_t *out, int max)
     }
     if (n > max) n = max;
     memcpy(out, tmp, n * sizeof(out[0]));
+    heap_caps_free(tmp);
     return n;
 }

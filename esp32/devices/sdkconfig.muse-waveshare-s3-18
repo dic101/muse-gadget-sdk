@@ -37,6 +37,10 @@ CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 # overriding sdkconfig.muse's no-scan defaults (~3 KB IRAM + adv buffers).
 CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
 CONFIG_BT_CTRL_BLE_SCAN=y
+# Trim controller scan buffers: internal RAM is tight (I2S DMA).
+CONFIG_BT_CTRL_BLE_ADV_REPORT_FLOW_CTRL_NUM=20
+CONFIG_BT_CTRL_BLE_ADV_REPORT_DISCARD_THRSHOLD=10
+CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE=30
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # Static buffers in PSRAM: Wi-Fi's, lwIP's and BT's, and those marked
 # EXT_RAM_BSS_ATTR (Muse's chat turn, the tunnel batch). Without it light
