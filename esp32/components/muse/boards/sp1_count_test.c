@@ -73,6 +73,64 @@ int main(void)
     CHECK((ev & SP1_EV_SESSION_END) && ended.count == 3 && ended.discarded,
           "session <5 discarded");
 
+    /* ---- Workout state machine (slice 3) ---- */
+    sp1_workout_t w;
+    /* Idle handling never counts. */
+    sp1_workout_init(&w); t = 400000;
+    for (int i = 0; i < 11; i++) {
+        sp1_workout_update(&w, 500, t, &ended); t += 10;
+        sp1_workout_update(&w, 2000, t, &ended); t += 490;
+    }
+    CHECK(w.core.count == 0 && w.state == SP1_IDLE, "idle handling does not count");
+    CHECK(!sp1_workout_pause(&w, t) && !sp1_workout_resume(&w, t) &&
+          !sp1_workout_stop(&w, t, &ended), "idle pause/resume/stop rejected");
+
+    /* Start, 6 bounces, pause (handling ignored), resume, 5 more, stop. */
+    CHECK(sp1_workout_start(&w, t), "start from idle");
+    CHECK(!sp1_workout_start(&w, t), "double start rejected");
+    uint32_t t_start = t;
+    for (int i = 0; i < 6; i++) {
+        sp1_workout_update(&w, 500, t, &ended); t += 10;
+        sp1_workout_update(&w, 2000, t, &ended); t += 490;
+    }
+    CHECK(w.core.count == 6, "6 counted while counting");
+    CHECK(sp1_workout_pause(&w, t), "pause");
+    uint32_t elapsed_at_pause = sp1_workout_elapsed_ms(&w, t);
+    t += 60000;  /* a minute paused, handling the puck */
+    for (int i = 0; i < 11; i++) {
+        sp1_workout_update(&w, 500, t, &ended); t += 10;
+        sp1_workout_update(&w, 2000, t, &ended); t += 490;
+    }
+    CHECK(w.core.count == 6, "paused handling does not count");
+    CHECK(sp1_workout_elapsed_ms(&w, t) == elapsed_at_pause,
+          "elapsed frozen while paused");
+    CHECK(sp1_workout_resume(&w, t), "resume after long pause");
+    for (int i = 0; i < 5; i++) {
+        sp1_workout_update(&w, 500, t, &ended); t += 10;
+        sp1_workout_update(&w, 2000, t, &ended); t += 490;
+    }
+    CHECK(w.core.count == 11, "11 total after resume");
+    CHECK(sp1_workout_stop(&w, t, &ended), "stop");
+    CHECK(ended.count == 11 && !ended.discarded && w.state == SP1_IDLE,
+          "stop summary 11 kept, back to idle");
+    (void)t_start;
+    CHECK(ended.duration_ms == 5500, "duration 3s + 2.5s, pause excluded");
+
+    /* Auto-end inside a started session, incl. zero-bounce start. */
+    sp1_workout_init(&w); t = 600000;
+    sp1_workout_start(&w, t);
+    ev = sp1_workout_update(&w, 1000, t + SP1_AUTO_END_MS, &ended);
+    CHECK((ev & SP1_EV_SESSION_END) && ended.count == 0 && ended.discarded &&
+          w.state == SP1_IDLE, "zero-bounce session auto-ends discarded");
+    sp1_workout_start(&w, t);
+    for (int i = 0; i < 7; i++) {
+        sp1_workout_update(&w, 500, t, &ended); t += 10;
+        sp1_workout_update(&w, 2000, t, &ended); t += 490;
+    }
+    ev = sp1_workout_update(&w, 2000, t + SP1_AUTO_END_MS, &ended);
+    CHECK((ev & SP1_EV_SESSION_END) && ended.count == 7 && !ended.discarded,
+          "auto-end keeps 7, handling sample not counted");
+
     printf(failures ? "SP1 COUNT TEST: %d FAILURES\n" : "SP1 COUNT TEST: ALL PASS\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

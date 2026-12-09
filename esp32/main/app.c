@@ -118,6 +118,9 @@
 #include "wxm_boot_mgr.h"
 #include "wg1200_weather.h"
 #endif
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+#include "boards/sp1_trampoline.h"  /* SP1 slice 3: trampoline.* commands */
+#endif
 #if CONFIG_MUSE_WATCHER_CAMERA
 #include "boards/watcher_camera.h"
 #define camera_capture_base64 watcher_camera_capture
@@ -3839,6 +3842,68 @@ static cJSON *wg1200_notify_command(cJSON *params) {
 }
 #endif
 
+
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+/* SP1 trampoline.* commands (slice 3). Returns {ok, payload:{state,
+ * count, elapsed_s, rate_per_min, peak_g, battery_pct}}; history adds
+ * payload.sessions[]. Invalid transitions: ok=false invalid_state. */
+static cJSON *trampoline_status_payload(void) {
+    sp1_status_t st;
+    sp1_trampoline_status(&st);
+    cJSON *payload = cJSON_CreateObject();
+    cJSON_AddStringToObject(payload, "state", sp1_state_name(st.state));
+    cJSON_AddNumberToObject(payload, "count", st.count);
+    cJSON_AddNumberToObject(payload, "elapsed_s", st.elapsed_ms / 1000.0);
+    cJSON_AddNumberToObject(payload, "rate_per_min", st.rate_per_min);
+    cJSON_AddNumberToObject(payload, "peak_g", st.peak_mg / 1000.0);
+    if (st.battery_pct >= 0)
+        cJSON_AddNumberToObject(payload, "battery_pct", st.battery_pct);
+    else
+        cJSON_AddNullToObject(payload, "battery_pct");
+    return payload;
+}
+
+static cJSON *trampoline_command(const char *command) {
+    bool ok = true;
+    if (strcmp(command, "trampoline.start") == 0)
+        ok = sp1_trampoline_workout_start();
+    else if (strcmp(command, "trampoline.pause") == 0)
+        ok = sp1_trampoline_workout_pause();
+    else if (strcmp(command, "trampoline.resume") == 0)
+        ok = sp1_trampoline_workout_resume();
+    else if (strcmp(command, "trampoline.stop") == 0)
+        ok = sp1_trampoline_workout_stop();
+    if (!ok) {
+        sp1_status_t st;
+        sp1_trampoline_status(&st);
+        char msg[96];
+        snprintf(msg, sizeof(msg), "%s not valid while %s", command,
+                 sp1_state_name(st.state));
+        return command_error("invalid_state", msg);
+    }
+    cJSON *result = cJSON_CreateObject();
+    cJSON *payload = trampoline_status_payload();
+    if (strcmp(command, "trampoline.history") == 0) {
+        sp1_history_entry_t hist[SP1_HISTORY_MAX];
+        int n = sp1_trampoline_history(hist, SP1_HISTORY_MAX);
+        cJSON *sessions = cJSON_CreateArray();
+        for (int i = 0; i < n; i++) {
+            cJSON *s = cJSON_CreateObject();
+            cJSON_AddNumberToObject(s, "count", hist[i].count);
+            cJSON_AddNumberToObject(s, "duration_s", hist[i].duration_ms / 1000.0);
+            cJSON_AddNumberToObject(s, "peak_g", hist[i].peak_mg / 1000.0);
+            cJSON_AddNumberToObject(s, "ended_uptime_s", hist[i].ended_uptime_s);
+            cJSON_AddBoolToObject(s, "discarded", hist[i].discarded);
+            cJSON_AddItemToArray(sessions, s);
+        }
+        cJSON_AddItemToObject(payload, "sessions", sessions);
+    }
+    cJSON_AddBoolToObject(result, "ok", true);
+    cJSON_AddItemToObject(result, "payload", payload);
+    return result;
+}
+#endif
+
 #if CONFIG_MUSE_WAKEWORD_ENABLE
 /* Muse may only turn listening off. Turning it on is the device's own
  * choice (Settings, the quick menu, serial), so no remote command can make
@@ -4023,6 +4088,11 @@ static cJSON *on_ws_command(
     }
     if (strcmp(command, "wg1200.notify") == 0) {
         return wg1200_notify_command(params);
+    }
+#endif
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    if (strncmp(command, "trampoline.", 11) == 0) {
+        return trampoline_command(command);
     }
 #endif
 #if CONFIG_MUSE_WAKEWORD_ENABLE

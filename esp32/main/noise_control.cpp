@@ -2351,6 +2351,30 @@ static char *build_register_json(void) {
     }
 #endif
 
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    // SP1 trampoline workout (slice 3). All return state/count/elapsed_s/
+    // rate_per_min/peak_g/battery_pct; history adds sessions[].
+    add_command(commands, "trampoline.start",
+                "Start a trampoline workout: bounce counting begins, big "
+                "count on screen. Say this when Dave asks to start counting "
+                "bounces/jumps. Returns workout status.",
+                nullptr, nullptr);
+    add_command(commands, "trampoline.stop",
+                "Stop the trampoline workout; final count is reported to "
+                "you in a follow-up message. Returns workout status.",
+                nullptr, nullptr);
+    add_command(commands, "trampoline.pause",
+                "Pause trampoline counting (handling won't count).",
+                nullptr, nullptr);
+    add_command(commands, "trampoline.resume",
+                "Resume a paused trampoline workout.", nullptr, nullptr);
+    add_command(commands, "trampoline.status",
+                "Trampoline workout status: state, count, elapsed, rate.",
+                nullptr, nullptr);
+    add_command(commands, "trampoline.history",
+                "Recent trampoline sessions (newest first) plus status.",
+                nullptr, nullptr);
+#endif
 #if CONFIG_MUSE_WAKEWORD_ENABLE
     add_command(commands, "wakeword.disable",
                 "Turn off hands-free \"Hey Muse\" listening at once, ending any "
