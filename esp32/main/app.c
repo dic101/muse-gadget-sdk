@@ -120,6 +120,8 @@
 #endif
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
 #include "boards/sp1_trampoline.h"  /* SP1 slice 3: trampoline.* commands */
+#include "boards/sp1_ble_scanner.h" /* SP1 ble.repeater_* commands */
+#include "muse_state.h"            /* muse_state_power: charging */
 #endif
 #if CONFIG_MUSE_WATCHER_CAMERA
 #include "boards/watcher_camera.h"
@@ -3902,6 +3904,63 @@ static cJSON *trampoline_command(const char *command) {
     cJSON_AddItemToObject(result, "payload", payload);
     return result;
 }
+
+/* SP1 ble.repeater_* commands: toggleable presence scanner.
+ * Returns {ok, payload:{enabled, scanning_now, paused_workout,
+ * scan_ms, rest_ms, devices_seen_total, reports_total, scan_cycles,
+ * last_scan_uptime_s, battery_pct, charging, devices[]}} with
+ * devices most-recent first (address, address_type, rssi, name?,
+ * connectable, last_seen_s_ago, seen_count). */
+static cJSON *ble_repeater_command(const char *command) {
+    if (strcmp(command, "ble.repeater_on") == 0)
+        sp1_ble_scanner_set_enabled(true);
+    else if (strcmp(command, "ble.repeater_off") == 0)
+        sp1_ble_scanner_set_enabled(false);
+    sp1_ble_status_t bs;
+    sp1_ble_scanner_status(&bs);
+    sp1_status_t st;
+    sp1_trampoline_status(&st);
+    cJSON *payload = cJSON_CreateObject();
+    cJSON_AddBoolToObject(payload, "enabled", bs.enabled);
+    cJSON_AddBoolToObject(payload, "scanning_now", bs.scanning_now);
+    cJSON_AddBoolToObject(payload, "paused_workout", bs.paused_workout);
+    cJSON_AddNumberToObject(payload, "scan_ms", bs.scan_ms);
+    cJSON_AddNumberToObject(payload, "rest_ms", bs.rest_ms);
+    cJSON_AddNumberToObject(payload, "devices_seen_total", bs.devices_seen_total);
+    cJSON_AddNumberToObject(payload, "reports_total", bs.reports_total);
+    cJSON_AddNumberToObject(payload, "scan_cycles", bs.scan_cycles);
+    cJSON_AddNumberToObject(payload, "last_scan_uptime_s", bs.last_scan_uptime_s);
+    if (st.battery_pct >= 0)
+        cJSON_AddNumberToObject(payload, "battery_pct", st.battery_pct);
+    else
+        cJSON_AddNullToObject(payload, "battery_pct");
+    cJSON_AddBoolToObject(payload, "charging", muse_state_power().charging);
+    sp1_ble_device_t devs[SP1_BLE_RECENT_MAX];
+    int n = sp1_ble_scanner_recent(devs, SP1_BLE_RECENT_MAX);
+    uint32_t now_s = (uint32_t)(esp_timer_get_time() / 1000000);
+    cJSON *arr = cJSON_AddArrayToObject(payload, "devices");
+    for (int i = 0; i < n; i++) {
+        cJSON *o = cJSON_CreateObject();
+        char a[18];
+        snprintf(a, sizeof(a), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 devs[i].addr[5], devs[i].addr[4], devs[i].addr[3],
+                 devs[i].addr[2], devs[i].addr[1], devs[i].addr[0]);
+        cJSON_AddStringToObject(o, "address", a);
+        cJSON_AddStringToObject(o, "address_type",
+                                devs[i].addr_type == 0 ? "public" : "random");
+        cJSON_AddNumberToObject(o, "rssi", devs[i].rssi);
+        if (devs[i].name[0]) cJSON_AddStringToObject(o, "name", devs[i].name);
+        cJSON_AddBoolToObject(o, "connectable", devs[i].connectable);
+        cJSON_AddNumberToObject(o, "last_seen_s_ago",
+                                now_s - devs[i].last_seen_uptime_s);
+        cJSON_AddNumberToObject(o, "seen_count", devs[i].seen_count);
+        cJSON_AddItemToArray(arr, o);
+    }
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "ok", true);
+    cJSON_AddItemToObject(result, "payload", payload);
+    return result;
+}
 #endif
 
 #if CONFIG_MUSE_WAKEWORD_ENABLE
@@ -4093,6 +4152,9 @@ static cJSON *on_ws_command(
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
     if (strncmp(command, "trampoline.", 11) == 0) {
         return trampoline_command(command);
+    }
+    if (strncmp(command, "ble.repeater_", 13) == 0) {
+        return ble_repeater_command(command);
     }
 #endif
 #if CONFIG_MUSE_WAKEWORD_ENABLE

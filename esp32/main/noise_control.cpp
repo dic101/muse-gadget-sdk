@@ -2374,6 +2374,21 @@ static char *build_register_json(void) {
     add_command(commands, "trampoline.history",
                 "Recent trampoline sessions (newest first) plus status.",
                 nullptr, nullptr);
+    // SP1 BLE repeater: toggleable presence scanner (scan-and-report,
+    // no connections). Duty-cycled, auto-pauses during a workout.
+    add_command(commands, "ble.repeater_on",
+                "Turn on SP1's BLE repeater (presence scanner). Say this "
+                "when Dave asks to turn on the BLE repeater/scanner. "
+                "Returns scanner status with recent devices.",
+                nullptr, nullptr);
+    add_command(commands, "ble.repeater_off",
+                "Turn off SP1's BLE repeater (presence scanner). "
+                "Returns scanner status.",
+                nullptr, nullptr);
+    add_command(commands, "ble.repeater_status",
+                "SP1 BLE repeater status: enabled, duty cycle, devices "
+                "seen recently (address, RSSI, name, last seen).",
+                nullptr, nullptr);
 #endif
 #if CONFIG_MUSE_WAKEWORD_ENABLE
     add_command(commands, "wakeword.disable",
