@@ -83,6 +83,15 @@
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
 #include "muse_call.h"
 #endif
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+/* SP1 page: BLE repeater toggle, battery, live Wi-Fi signal,
+ * trampoline last session. Carousel: face -swipe left-> Settings
+ * -tap SP1-> this page; future SP1 views (HA status, weather) add a
+ * page_t + home row the same way, or a tile in muse_ui.c. */
+#include "esp_wifi.h" /* esp_wifi_sta_get_ap_info: channel/BSSID */
+#include "boards/sp1_ble_scanner.h"
+#include "boards/sp1_trampoline.h"
+#endif
 /* Developer > Tests > Vibration: through the
  * production haptics engine, which runs with musegadgets BLE (mg_ble.c); the
  * simulator's stands in for it (sim_haptics.c, the same core). */
@@ -239,6 +248,13 @@ static lv_obj_t *s_appearance,*s_appearance_mode,*s_home_appearance,*s_appearanc
 static lv_obj_t *s_home, *s_wifi, *s_hatch, *s_ble, *s_sound, *s_sleep, *s_battery, *s_power, *s_text;
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static lv_obj_t *s_weather, *s_weatherxm;
+#endif
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+static lv_obj_t *s_sp1;
+static lv_obj_t *s_home_sp1;
+static lv_obj_t *s_sp1_batt, *s_sp1_signal, *s_sp1_ssid, *s_sp1_ip, *s_sp1_chan;
+static lv_obj_t *s_sp1_ble_sw, *s_sp1_ble_seen, *s_sp1_tramp, *s_sp1_about;
+static lv_obj_t *s_sp1_bright_sl, *s_sp1_bright_val, *s_sp1_vol_sl, *s_sp1_vol_val;
 #endif
 #if CONFIG_MUSE_AVATAR_SYNC
 static lv_obj_t *s_avatar, *s_avatar_source, *s_avatar_status, *s_home_avatar, *s_avatar_refresh;
@@ -2450,6 +2466,164 @@ static void tick_about(void)
     }
 }
 
+
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+/* ---------- SP1 (Super Puck) ---------- */
+
+static void on_sp1_ble_sw(lv_event_t *e)
+{
+    sp1_ble_scanner_set_enabled(
+        lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void on_sp1_bright(lv_event_t *e)
+{
+    int v = lv_slider_get_value(s_sp1_bright_sl);
+    set_val(s_sp1_bright_val, "%d%%", v);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {
+        muse_settings_set_brightness(v);
+    } else {
+        muse_ui_preview_brightness(v);
+    }
+}
+
+static void on_sp1_volume(lv_event_t *e)
+{
+    int v = lv_slider_get_value(s_sp1_vol_sl);
+    set_val(s_sp1_vol_val, "%d%%", v);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {
+        muse_settings_set_volume(v);
+        muse_voice_request_chirp();
+    } else {
+        muse_audio_set_volume(v);
+    }
+}
+
+static void build_sp1_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_sp1 = page(tile, "SP1", true, &list);
+    s_sp1_batt = info_row(list, "Battery");
+    s_sp1_signal = info_row(list, "Wi-Fi signal");
+    s_sp1_ssid = info_row(list, "Wi-Fi");
+    s_sp1_ip = info_row(list, "IP");
+    s_sp1_chan = info_row(list, "Channel");
+    s_sp1_ble_sw = switch_row(list, "BLE repeater",
+                              sp1_ble_scanner_enabled(), on_sp1_ble_sw);
+    s_sp1_ble_seen = info_row(list, "BLE seen");
+    s_sp1_bright_sl = slider(list, "Brightness", 10, 100,
+                             muse_settings_brightness(),
+                             &s_sp1_bright_val, on_sp1_bright);
+    set_val(s_sp1_bright_val, "%d%%", muse_settings_brightness());
+    s_sp1_vol_sl = slider(list, "Volume", 0, 100, muse_settings_volume(),
+                          &s_sp1_vol_val, on_sp1_volume);
+    set_val(s_sp1_vol_val, "%d%%", muse_settings_volume());
+    s_sp1_tramp = info_row(list, "Trampoline");
+    s_sp1_about = info_row(list, "About");
+    note(list, "BLE repeater: presence scan-and-report, duty-cycled, "
+               "pauses during a workout. Walk-around Wi-Fi survey: "
+               "signal updates live on this page.");
+}
+
+static void tick_sp1(void)
+{
+    char buf[96];
+    /* Battery: percent + charging (required row). */
+    muse_power_t pw = muse_state_power();
+    if (pw.battery_pct < 0) {
+        strlcpy(buf, "USB", sizeof(buf));
+    } else {
+        snprintf(buf, sizeof(buf), "%d%%%s", pw.battery_pct,
+                 pw.charging ? " charging" : pw.usb ? " USB" : "");
+    }
+    set_text(s_sp1_batt, buf);
+
+    /* Wi-Fi signal meter, live while the page is open (tick 0.25 s;
+     * AP info throttled to 1 s). */
+    static int64_t last_ap_us;
+    static wifi_ap_record_t ap;
+    static bool ap_ok;
+    muse_wifi_status_t w;
+    muse_wifi_status(&w);
+    if (w.state == MUSE_WIFI_CONNECTED) {
+        int64_t now_us = esp_timer_get_time();
+        if (now_us - last_ap_us >= 1000000) {
+            last_ap_us = now_us;
+            ap_ok = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+        }
+        int rssi = ap_ok ? ap.rssi : w.rssi;
+        const char *bars = rssi >= -50 ? "#####" : rssi >= -60 ? "####-"
+                           : rssi >= -70 ? "###--" : rssi >= -80 ? "##---"
+                                                                  : "#----";
+        const char *qual = rssi >= -50 ? "Excellent" : rssi >= -60 ? "Good"
+                           : rssi >= -70 ? "Fair" : "Weak";
+        snprintf(buf, sizeof(buf), "%d dBm %s %s", rssi, bars, qual);
+        set_text(s_sp1_signal, buf);
+        set_text(s_sp1_ssid, w.ssid);
+        set_text(s_sp1_ip, w.ip);
+        if (ap_ok) {
+            snprintf(buf, sizeof(buf), "ch %d %02X:%02X:%02X:%02X:%02X:%02X",
+                     ap.primary, ap.bssid[0], ap.bssid[1], ap.bssid[2],
+                     ap.bssid[3], ap.bssid[4], ap.bssid[5]);
+        } else {
+            strlcpy(buf, "-", sizeof(buf));
+        }
+        set_text(s_sp1_chan, buf);
+    } else {
+        static const char *const NAMES[] = {
+            "Off", "Not set", "Joining", "", "Failed", "Not nearby",
+        };
+        set_text(s_sp1_signal, NAMES[w.state]);
+        set_text(s_sp1_ssid, w.detail[0] ? w.detail : "-");
+        set_text(s_sp1_ip, "-");
+        set_text(s_sp1_chan, "-");
+        ap_ok = false;
+    }
+
+    /* BLE repeater toggle reflects NVS/command state. */
+    bool on = sp1_ble_scanner_enabled();
+    if (on != lv_obj_has_state(s_sp1_ble_sw, LV_STATE_CHECKED)) {
+        lv_obj_set_state(s_sp1_ble_sw, LV_STATE_CHECKED, on);
+    }
+    sp1_ble_status_t bs;
+    sp1_ble_scanner_status(&bs);
+    if (!bs.enabled) {
+        snprintf(buf, sizeof(buf), "off, %u seen total",
+                 (unsigned)bs.devices_seen_total);
+    } else if (bs.paused_workout) {
+        snprintf(buf, sizeof(buf), "paused (workout), %d in table",
+                 bs.table_n);
+    } else {
+        snprintf(buf, sizeof(buf), "%s, %d in table, %u total",
+                 bs.scanning_now ? "scanning" : "resting", bs.table_n,
+                 (unsigned)bs.devices_seen_total);
+    }
+    set_text(s_sp1_ble_seen, buf);
+
+    /* Trampoline: live state or last session. */
+    sp1_status_t st;
+    sp1_trampoline_status(&st);
+    if (st.state != SP1_IDLE) {
+        snprintf(buf, sizeof(buf), "%s %u bounces", sp1_state_name(st.state),
+                 (unsigned)st.count);
+    } else {
+        sp1_history_entry_t hist[1];
+        if (sp1_trampoline_history(hist, 1) == 1) {
+            snprintf(buf, sizeof(buf), "last %u in %u:%02u%s",
+                     (unsigned)hist[0].count,
+                     (unsigned)(hist[0].duration_ms / 60000),
+                     (unsigned)((hist[0].duration_ms / 1000) % 60),
+                     hist[0].discarded ? " (discarded)" : "");
+        } else {
+            strlcpy(buf, "no sessions yet", sizeof(buf));
+        }
+    }
+    set_text(s_sp1_tramp, buf);
+    snprintf(buf, sizeof(buf), "SP1 %s", esp_app_get_description()->version);
+    set_text(s_sp1_about, buf);
+}
+#endif
+
 /* ---------- Battery ---------- */
 
 static void on_battery_reset(lv_event_t *e)
@@ -3459,6 +3633,9 @@ static const page_t FACE = { &s_facep, build_face_page, NULL };
 static const page_t BATTERY = { &s_battery, build_battery_page, NULL };
 static const page_t TALK = { &s_talk, build_talk_page, NULL };
 static const page_t ABOUT = { &s_aboutp, build_about_page, NULL };
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+static const page_t SP1PAGE = { &s_sp1, build_sp1_page, NULL };
+#endif
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static const page_t WEATHER = { &s_weather, build_weather_page, NULL };
 static const page_t WEATHERXM = { &s_weatherxm, build_weatherxm_page, NULL };
@@ -3510,6 +3687,9 @@ static void build_home(lv_obj_t *tile)
 {
     lv_obj_t *list;
     s_home = page(tile, "Settings", false, &list);
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    row(list, LV_SYMBOL_BLUETOOTH, "SP1", &s_home_sp1, on_nav, (void *)&SP1PAGE);
+#endif
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     row(list, LV_SYMBOL_EYE_OPEN, "Weather", &s_home_weather, on_nav, (void *)&WEATHER);
     row(list, LV_SYMBOL_POWER, "WeatherXM", &s_home_weatherxm, on_nav, (void *)&WEATHERXM);
@@ -3683,6 +3863,20 @@ static void tick_home(void)
         }
     }
 #endif
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    if (s_home_sp1) {
+        muse_power_t pw = muse_state_power();
+        if (pw.battery_pct >= 0) {
+            snprintf(buf, sizeof(buf), "%s%d%% BLE %s",
+                     pw.charging ? LV_SYMBOL_CHARGE " " : "", pw.battery_pct,
+                     sp1_ble_scanner_enabled() ? "on" : "off");
+        } else {
+            snprintf(buf, sizeof(buf), "BLE %s",
+                     sp1_ble_scanner_enabled() ? "on" : "off");
+        }
+        set_text(s_home_sp1, buf);
+    }
+#endif
     set_text(s_home_about, esp_app_get_description()->version);
     if (s_home_wifi && w.state == MUSE_WIFI_CONNECTED) {
         set_text(s_about, w.ip);
@@ -3713,6 +3907,9 @@ static const char *const BENCH_PAGES[][2] = {
     { "home", NULL },          { "wifi", "wifi" },         { "muse", "muse" },   { "ble", "bluetooth" },
     { "bluetooth", "bluetooth" }, { "sound", "sound" },    { "sleep", "display" }, { "display", "display" },
     { "battery", "battery" },  { "talk", "talk" },         { "about", "about" }, { "developer", "developer" },
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    { "sp1", "sp1" },
+#endif
     { "passcode", "passcode" }, { "watchface", "watchface" }, { "tests", "tests" }, { "vibration", "vibration" },
 #if CONFIG_MUSE_UI_THEME
     { "appearance", "appearance" },
@@ -3810,6 +4007,10 @@ void muse_settings_ui_tick(bool visible)
         tick_hatch();
     } else if (s_current == s_ble) {
         tick_ble();
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    } else if (s_current == s_sp1) {
+        tick_sp1();
+#endif
     } else if (s_current == s_sound) {
         tick_sound();
     } else if (s_current == s_sleep) {
@@ -3852,6 +4053,9 @@ void muse_settings_ui_open(const char *name)
     } pages[] = {
         { "sound", &SOUND }, { "display", &SLEEP }, { "talk", &TALK }, { "battery", &BATTERY },
         { "bluetooth", &BLE }, { "wifi", &WIFI }, { "muse", &HATCH }, { "about", &ABOUT }, { "developer", &DEV },
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+        { "sp1", &SP1PAGE },
+#endif
         { "passcode", &PASS }, { "watchface", &FACE },
 #if CONFIG_MUSE_UI_THEME
         { "appearance", &APPEARANCE },
@@ -4031,6 +4235,9 @@ const char *muse_settings_ui_page_name(void)
 #endif
 #if CONFIG_MUSE_BOARD_WXM_WG1200
         { s_weather, "weather" }, { s_weatherxm, "weatherxm" },
+#endif
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+        { s_sp1, "sp1" },
 #endif
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
