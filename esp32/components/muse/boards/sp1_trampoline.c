@@ -312,6 +312,14 @@ void sp1_trampoline_status(sp1_status_t *out)
     out->battery_pct = s_battery_pct;
 }
 
+sp1_state_t sp1_trampoline_state(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    sp1_state_t state = s_workout.state;
+    xSemaphoreGive(s_lock);
+    return state;
+}
+
 int sp1_trampoline_history(sp1_history_entry_t *out, int max)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);

@@ -37,5 +37,7 @@ bool sp1_trampoline_workout_pause(void);
 bool sp1_trampoline_workout_resume(void);
 bool sp1_trampoline_workout_stop(void);
 void sp1_trampoline_status(sp1_status_t *out);
+/* State only, no battery/PMU read: safe from PSRAM-stack tasks. */
+sp1_state_t sp1_trampoline_state(void);
 /* Newest first; returns entries filled (<= max). */
 int sp1_trampoline_history(sp1_history_entry_t *out, int max);

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -330,8 +331,7 @@ static void status_restore(void)
 static void display_task(void *arg)
 {
     (void)arg;
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_OK) status_restore();
+    /* PSRAM stack: no flash/NVS here (restore ran in start()). */
     ESP_LOGI(TAG, "display surface ready: card queue %d, status %s",
              SP1_CARD_MAX, s_status.set ? s_status.title : "(none)");
     for (;;) {
@@ -359,6 +359,9 @@ esp_err_t sp1_display_start(void)
 {
     s_lock = xSemaphoreCreateMutex();
     if (!s_lock) return ESP_FAIL;
-    return xTaskCreatePinnedToCore(display_task, "sp1_disp", 3072, NULL, 4,
-                                   NULL, 1) == pdPASS ? ESP_OK : ESP_FAIL;
+    if (nvs_flash_init() == ESP_OK) status_restore();
+    return xTaskCreatePinnedToCoreWithCaps(
+               display_task, "sp1_disp", 3072, NULL, 4, NULL, 1,
+               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS
+               ? ESP_OK : ESP_FAIL;
 }

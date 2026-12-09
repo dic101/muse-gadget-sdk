@@ -144,9 +144,7 @@ static int scan_event(struct ble_gap_event *event, void *arg)
 
 static bool workout_active(void)
 {
-    sp1_status_t st;
-    sp1_trampoline_status(&st);
-    return st.state != SP1_IDLE;
+    return sp1_trampoline_state() != SP1_IDLE;
 }
 
 /* One burst. Returns NimBLE rc (0 ok). */
@@ -188,25 +186,8 @@ static int scan_burst(void)
 static void scanner_task(void *arg)
 {
     (void)arg;
-    /* Persisted toggle; NVS may already be up (muse_settings_init),
-     * nvs_flash_init is safe to call again. No erase here: if the
-     * layout changed, muse_settings owns that decision. */
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_OK) {
-        nvs_handle_t h;
-        if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
-            uint8_t v = 0;
-            if (nvs_get_u8(h, NVS_KEY, &v) == ESP_OK) {
-                xSemaphoreTake(s_lock, portMAX_DELAY);
-                s_enabled = v != 0;
-                xSemaphoreGive(s_lock);
-            }
-            nvs_close(h);
-        }
-    } else {
-        ESP_LOGW(TAG, "nvs_flash_init %s; toggle defaults off",
-                 esp_err_to_name(err));
-    }
+    /* PSRAM stack: no flash/NVS access from this task (toggle was
+     * read in sp1_ble_scanner_start on the caller's stack). */
     ESP_LOGI(TAG, "BLE scanner ready: %s (duty %u ms scan / %u ms rest, "
                   "active, auto-pause during workout)",
              s_enabled ? "ON (persisted)" : "off",
@@ -263,8 +244,27 @@ esp_err_t sp1_ble_scanner_start(void)
     s_lock = xSemaphoreCreateMutex();
     s_scan_done = xSemaphoreCreateBinary();
     if (!s_lock || !s_scan_done) return ESP_FAIL;
-    return xTaskCreatePinnedToCore(scanner_task, "sp1_ble", 4096, NULL, 4,
-                                   NULL, 1) == pdPASS ? ESP_OK : ESP_FAIL;
+    /* Persisted toggle, read here (internal stack): the scanner task
+     * itself runs on a PSRAM stack and must not touch flash. NVS may
+     * already be up; nvs_flash_init is safe to call again. No erase:
+     * if the layout changed, muse_settings owns that decision. */
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_OK) {
+        nvs_handle_t h;
+        if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+            uint8_t v = 0;
+            if (nvs_get_u8(h, NVS_KEY, &v) == ESP_OK) s_enabled = v != 0;
+            nvs_close(h);
+        }
+    } else {
+        ESP_LOGW(TAG, "nvs_flash_init %s; toggle defaults off",
+                 esp_err_to_name(err));
+    }
+    /* PSRAM stack: internal RAM is what link.register starves on. */
+    return xTaskCreatePinnedToCoreWithCaps(
+               scanner_task, "sp1_ble", 4096, NULL, 4, NULL, 1,
+               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS
+               ? ESP_OK : ESP_FAIL;
 }
 
 bool sp1_ble_scanner_set_enabled(bool on)
