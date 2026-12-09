@@ -23,6 +23,7 @@
 #include "freertos/task.h"
 
 static i2c_master_dev_handle_t s_dev;
+static int32_t s_lsb_per_g = 16384;   /* +/-2 g pose config; counting sets 8192 */
 
 static esp_err_t read_regs(uint8_t reg, uint8_t *data, size_t n)
 {
@@ -59,7 +60,23 @@ esp_err_t muse_qmi8658_enable(i2c_master_bus_handle_t bus, bool enable)
     if (result != 0x80) return ESP_ERR_INVALID_RESPONSE;
     if ((err = write_reg(0x02, 0x40)) != ESP_OK) return err;
     if ((err = write_reg(0x03, 0x0d)) != ESP_OK) return err;
+    s_lsb_per_g = 16384;
     /* Disable data-ready interrupt routing: this version polls status. */
+    return write_reg(0x08, 0x21);
+}
+
+esp_err_t muse_qmi8658_enable_counting(i2c_master_bus_handle_t bus)
+{
+    /* Same bring-up as muse_qmi8658_enable(true), then CTRL2 (0x03):
+     * aFS=001 (+/-4 g, 8192 LSB/g), aODR=0110 (125 Hz normal, accel only).
+     * The pose config's +/-2 g / 21 Hz low-power would clip bounce peaks
+     * and miss the dip/peak shape; 125 Hz is the closest ODR to the v1
+     * recipe's ~100 Hz. */
+    esp_err_t err = muse_qmi8658_enable(bus, true);
+    if (err != ESP_OK) return err;
+    if ((err = write_reg(0x08, 0)) != ESP_OK) return err;   /* accel off to reconfigure */
+    if ((err = write_reg(0x03, 0x16)) != ESP_OK) return err;
+    s_lsb_per_g = 8192;
     return write_reg(0x08, 0x21);
 }
 
@@ -74,7 +91,7 @@ esp_err_t muse_qmi8658_read(muse_motion_sample_t *out)
     int16_t *axes[] = { &out->x, &out->y, &out->z };
     for (int i = 0; i < 3; i++) {
         int16_t raw = (int16_t)((uint16_t)data[2*i] | (uint16_t)data[2*i+1] << 8);
-        *axes[i] = (int32_t)raw * 1000 / 16384;
+        *axes[i] = (int32_t)raw * 1000 / s_lsb_per_g;
     }
     return ESP_OK;
 }

@@ -19,4 +19,8 @@
 #include "muse_motion_core.h"
 
 esp_err_t muse_qmi8658_enable(i2c_master_bus_handle_t bus, bool enable);
+/* SP1 counting config: +/-4 g, 125 Hz normal mode (CTRL2=0x16), accel only.
+ * Read then returns milli-g at 8192 LSB/g. Mutually exclusive with the
+ * pose config above; last enable wins. */
+esp_err_t muse_qmi8658_enable_counting(i2c_master_bus_handle_t bus);
 esp_err_t muse_qmi8658_read(muse_motion_sample_t *out);

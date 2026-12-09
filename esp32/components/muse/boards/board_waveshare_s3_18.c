@@ -44,6 +44,7 @@
 #include "muse_lcd_bands.h"
 #include "muse_mem.h"
 #include "muse_pmu.h"
+#include "sp1_trampoline.h"   /* SP1 slice 1+2: bounce counting task */
 
 static const char *TAG = "board";
 
@@ -74,6 +75,9 @@ static esp_err_t reset_panel_and_touch(void)
 static esp_err_t init(void)
 {
     ESP_RETURN_ON_ERROR(bsp_i2c_init(), TAG, "i2c");
+    /* SP1 counting owns the QMI8658 (no motion gestures on this board). */
+    if (sp1_trampoline_start(bsp_i2c_get_handle()) != ESP_OK)
+        ESP_LOGW(TAG, "SP1 counting task failed to start");
     ESP_RETURN_ON_ERROR(muse_gpio_button_init(&s_boot, BOOT_GPIO), TAG, "boot button");
     ESP_RETURN_ON_ERROR(reset_panel_and_touch(), TAG, "panel reset");
     if (muse_pmu_init(bsp_i2c_get_handle(), true) != ESP_OK) {
