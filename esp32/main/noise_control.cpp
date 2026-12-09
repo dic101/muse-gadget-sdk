@@ -1903,7 +1903,7 @@ extern "C" const char muse_device_guide_md[];
     return param;
 }
 
-#if CONFIG_MUSE_BOARD_WXM_WG1200
+#if CONFIG_MUSE_BOARD_WXM_WG1200 || CONFIG_MUSE_BOARD_WAVESHARE_S3_18
 static cJSON *int_param(const char *description) {
     cJSON *param = cJSON_CreateObject();
     cJSON_AddStringToObject(param, "type", "integer");
@@ -2389,6 +2389,48 @@ static char *build_register_json(void) {
                 "SP1 BLE repeater status: enabled, duty cycle, devices "
                 "seen recently (address, RSSI, name, last seen).",
                 nullptr, nullptr);
+    // SP1 HA surface phase 1: Matty pushes cards/status to the screen.
+    {
+        cJSON *req = cJSON_CreateObject();
+        cJSON_AddItemToObject(req, "title", string_param("Card title."));
+        cJSON *opt = cJSON_CreateObject();
+        cJSON_AddItemToObject(opt, "body", string_param("Card body text."));
+        cJSON_AddItemToObject(opt, "id",
+                              string_param("Same id replaces the card."));
+        cJSON_AddItemToObject(
+            opt, "severity",
+            string_param("info|ok|warn|alert (color)."));
+        cJSON_AddItemToObject(opt, "icon",
+                              string_param("bell|info|warn|ok|home."));
+        cJSON_AddItemToObject(opt, "ttl_s",
+                              int_param("Auto-expire seconds, 0=stay."));
+        add_command(commands, "display.card",
+                    "Show an alert card on SP1's screen (tap dismisses). "
+                    "Use for HA/home alerts Dave should see. Optional "
+                    "chime:true chirps.",
+                    req, opt);
+    }
+    {
+        cJSON *opt = cJSON_CreateObject();
+        cJSON_AddItemToObject(opt, "title", string_param("Status title."));
+        cJSON_AddItemToObject(
+            opt, "lines",
+            string_param("Array of up to 8 line strings."));
+        add_command(commands, "display.status",
+                    "Set SP1's persistent status page (Settings > SP1 > "
+                    "HA status): title + lines, or fields[{label,value}]. "
+                    "Survives reboot until replaced/cleared.",
+                    nullptr, opt);
+    }
+    {
+        cJSON *opt = cJSON_CreateObject();
+        cJSON_AddItemToObject(opt, "id",
+                              string_param("Clear only this card id."));
+        add_command(commands, "display.clear",
+                    "Clear SP1 cards (all, or one id). status:true also "
+                    "clears the status page.",
+                    nullptr, opt);
+    }
 #endif
 #if CONFIG_MUSE_WAKEWORD_ENABLE
     add_command(commands, "wakeword.disable",

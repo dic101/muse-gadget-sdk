@@ -20,6 +20,7 @@
 #include "muse_state.h"   /* wake the screen for the workout overlay */
 #include "muse_ui.h"      /* muse_ui_run_in_lvgl */
 #include "qmi8658_motion.h"
+#include "sp1_display.h" /* card overlay takes precedence */
 #include "sp1_gesture.h"
 
 static const char *TAG = "sp1";
@@ -174,7 +175,7 @@ static void overlay_update_lvgl(const char *arg)
     if (strcmp(arg, "idle") == 0) {
         if (!s_catcher) catcher_build();
         lv_obj_clear_flag(s_catcher, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_foreground(s_catcher);
+        if (!sp1_display_card_visible()) lv_obj_move_foreground(s_catcher);
         if (s_overlay) lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -184,7 +185,7 @@ static void overlay_update_lvgl(const char *arg)
     if (!s_overlay) overlay_build();
     if (s_catcher) lv_obj_add_flag(s_catcher, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(s_overlay);
+    if (!sp1_display_card_visible()) lv_obj_move_foreground(s_overlay);
     lv_label_set_text(s_state_lbl,
                       state == SP1_PAUSED ? "PAUSED" : "TRAMPOLINE");
     lv_label_set_text(s_overlay_hint,

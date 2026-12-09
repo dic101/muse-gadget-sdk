@@ -91,6 +91,7 @@
 #include "esp_wifi.h" /* esp_wifi_sta_get_ap_info: channel/BSSID */
 #include "boards/sp1_ble_scanner.h"
 #include "boards/sp1_trampoline.h"
+#include "boards/sp1_display.h"
 #endif
 /* Developer > Tests > Vibration: through the
  * production haptics engine, which runs with musegadgets BLE (mg_ble.c); the
@@ -255,6 +256,7 @@ static lv_obj_t *s_home_sp1;
 static lv_obj_t *s_sp1_batt, *s_sp1_signal, *s_sp1_ssid, *s_sp1_ip, *s_sp1_chan;
 static lv_obj_t *s_sp1_ble_sw, *s_sp1_ble_seen, *s_sp1_tramp, *s_sp1_about;
 static lv_obj_t *s_sp1_bright_sl, *s_sp1_bright_val, *s_sp1_vol_sl, *s_sp1_vol_val;
+static lv_obj_t *s_sp1_status, *s_sp1_status_title, *s_sp1_status_lines;
 #endif
 #if CONFIG_MUSE_AVATAR_SYNC
 static lv_obj_t *s_avatar, *s_avatar_source, *s_avatar_status, *s_home_avatar, *s_avatar_refresh;
@@ -279,7 +281,10 @@ typedef struct page_s {
     void (*build)(lv_obj_t *tile);
     const struct page_s *parent;   /* back goes there (Developer > Tests > Vibration); NULL: Settings */
 } page_t;
-static const page_t *s_page;       /* the sub-page on show (NULL: Settings) */
+static const page_t *s_page;
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+static const page_t SP1STATUSPAGE;
+#endif       /* the sub-page on show (NULL: Settings) */
 static bool s_going_back;
 
 /* Home values. */
@@ -2520,6 +2525,8 @@ static void build_sp1_page(lv_obj_t *tile)
     set_val(s_sp1_vol_val, "%d%%", muse_settings_volume());
     s_sp1_tramp = info_row(list, "Trampoline");
     s_sp1_about = info_row(list, "About");
+    row(list, LV_SYMBOL_HOME, "HA status", NULL, on_nav,
+        (void *)&SP1STATUSPAGE);
     note(list, "BLE repeater: presence scan-and-report, duty-cycled, "
                "pauses during a workout. Walk-around Wi-Fi survey: "
                "signal updates live on this page.");
@@ -2621,6 +2628,34 @@ static void tick_sp1(void)
     set_text(s_sp1_tramp, buf);
     snprintf(buf, sizeof(buf), "SP1 %s", esp_app_get_description()->version);
     set_text(s_sp1_about, buf);
+}
+
+static void build_sp1_status_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_sp1_status = page(tile, "HA status", true, &list);
+    s_sp1_status_title = note(list, "");
+    s_sp1_status_lines = note(list, "");
+}
+
+static void tick_sp1_status(void)
+{
+    sp1_display_status_t ds;
+    sp1_display_status_get(&ds);
+    if (!ds.set) {
+        set_text(s_sp1_status_title, "No status pushed yet");
+        set_text(s_sp1_status_lines,
+                 "Matty pushes one with display.status.");
+        return;
+    }
+    set_text(s_sp1_status_title, ds.title);
+    char buf[SP1_STATUS_LINES_MAX * (SP1_STATUS_LINE_MAX + 1)];
+    buf[0] = '\0';
+    for (int i = 0; i < ds.n_lines; i++) {
+        strlcat(buf, ds.lines[i], sizeof(buf));
+        if (i + 1 < ds.n_lines) strlcat(buf, "\n", sizeof(buf));
+    }
+    set_text(s_sp1_status_lines, buf);
 }
 #endif
 
@@ -3635,6 +3670,8 @@ static const page_t TALK = { &s_talk, build_talk_page, NULL };
 static const page_t ABOUT = { &s_aboutp, build_about_page, NULL };
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
 static const page_t SP1PAGE = { &s_sp1, build_sp1_page, NULL };
+static const page_t SP1STATUSPAGE = { &s_sp1_status, build_sp1_status_page,
+                                      &SP1PAGE };
 #endif
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static const page_t WEATHER = { &s_weather, build_weather_page, NULL };
@@ -4010,6 +4047,8 @@ void muse_settings_ui_tick(bool visible)
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
     } else if (s_current == s_sp1) {
         tick_sp1();
+    } else if (s_current == s_sp1_status) {
+        tick_sp1_status();
 #endif
     } else if (s_current == s_sound) {
         tick_sound();
@@ -4054,7 +4093,7 @@ void muse_settings_ui_open(const char *name)
         { "sound", &SOUND }, { "display", &SLEEP }, { "talk", &TALK }, { "battery", &BATTERY },
         { "bluetooth", &BLE }, { "wifi", &WIFI }, { "muse", &HATCH }, { "about", &ABOUT }, { "developer", &DEV },
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
-        { "sp1", &SP1PAGE },
+        { "sp1", &SP1PAGE }, { "ha_status", &SP1STATUSPAGE },
 #endif
         { "passcode", &PASS }, { "watchface", &FACE },
 #if CONFIG_MUSE_UI_THEME
@@ -4237,7 +4276,7 @@ const char *muse_settings_ui_page_name(void)
         { s_weather, "weather" }, { s_weatherxm, "weatherxm" },
 #endif
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
-        { s_sp1, "sp1" },
+        { s_sp1, "sp1" }, { s_sp1_status, "ha_status" },
 #endif
     };
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {

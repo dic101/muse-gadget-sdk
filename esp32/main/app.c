@@ -121,6 +121,7 @@
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
 #include "boards/sp1_trampoline.h"  /* SP1 slice 3: trampoline.* commands */
 #include "boards/sp1_ble_scanner.h" /* SP1 ble.repeater_* commands */
+#include "boards/sp1_display.h"    /* SP1 display.* commands */
 #include "muse_state.h"            /* muse_state_power: charging */
 #endif
 #if CONFIG_MUSE_WATCHER_CAMERA
@@ -3961,6 +3962,104 @@ static cJSON *ble_repeater_command(const char *command) {
     cJSON_AddItemToObject(result, "payload", payload);
     return result;
 }
+
+/* SP1 display.* commands (HA surface phase 1, Matty-mediated).
+ * display.card {title, body?, id?, severity?, icon?, ttl_s?, chime?}
+ * display.status {title?, lines[]? | fields[{label,value}]? | body?}
+ * display.clear {id?, status?}
+ * Returns {ok, payload:{card_depth, status_title, status_lines}}. */
+static const char *param_str(const cJSON *params, const char *key) {
+    const cJSON *v = params ? cJSON_GetObjectItem(params, key) : NULL;
+    return cJSON_IsString(v) ? v->valuestring : NULL;
+}
+
+static cJSON *display_command(const char *command, const cJSON *params) {
+    if (strcmp(command, "display.card") == 0) {
+        const char *title = param_str(params, "title");
+        if (!title || !title[0])
+            return command_error("invalid_params", "display.card needs title");
+        sp1_card_t card;
+        memset(&card, 0, sizeof(card));
+        strlcpy(card.title, title, sizeof(card.title));
+        const char *s;
+        if ((s = param_str(params, "body")))
+            strlcpy(card.body, s, sizeof(card.body));
+        if ((s = param_str(params, "id")))
+            strlcpy(card.id, s, sizeof(card.id));
+        if ((s = param_str(params, "icon")))
+            strlcpy(card.icon, s, sizeof(card.icon));
+        s = param_str(params, "severity");
+        card.severity = !s ? SP1_SEV_INFO
+                        : !strcmp(s, "ok") ? SP1_SEV_OK
+                        : !strcmp(s, "warn") ? SP1_SEV_WARN
+                        : !strcmp(s, "alert") ? SP1_SEV_ALERT
+                                              : SP1_SEV_INFO;
+        const cJSON *ttl = params ? cJSON_GetObjectItem(params, "ttl_s") : NULL;
+        card.ttl_s = cJSON_IsNumber(ttl) && ttl->valueint > 0
+                         ? (uint32_t)ttl->valueint : 0;
+        const cJSON *chime = params ? cJSON_GetObjectItem(params, "chime") : NULL;
+        card.chime = cJSON_IsTrue(chime);
+        sp1_display_card_push(&card);
+    } else if (strcmp(command, "display.status") == 0) {
+        const char *title = param_str(params, "title");
+        char lines_buf[SP1_STATUS_LINES_MAX][SP1_STATUS_LINE_MAX];
+        const char *lines[SP1_STATUS_LINES_MAX];
+        int n = 0;
+        const cJSON *arr = params ? cJSON_GetObjectItem(params, "lines") : NULL;
+        const cJSON *fields = params ? cJSON_GetObjectItem(params, "fields") : NULL;
+        const cJSON *item;
+        if (cJSON_IsArray(arr)) {
+            cJSON_ArrayForEach(item, arr) {
+                if (n >= SP1_STATUS_LINES_MAX) break;
+                if (cJSON_IsString(item)) {
+                    strlcpy(lines_buf[n], item->valuestring,
+                            sizeof(lines_buf[n]));
+                    lines[n] = lines_buf[n];
+                    n++;
+                }
+            }
+        } else if (cJSON_IsArray(fields)) {
+            cJSON_ArrayForEach(item, fields) {
+                if (n >= SP1_STATUS_LINES_MAX) break;
+                const char *label = param_str(item, "label");
+                const char *value = param_str(item, "value");
+                if (label || value) {
+                    snprintf(lines_buf[n], sizeof(lines_buf[n]), "%s: %s",
+                             label ? label : "", value ? value : "");
+                    lines[n] = lines_buf[n];
+                    n++;
+                }
+            }
+        } else if (param_str(params, "body")) {
+            strlcpy(lines_buf[0], param_str(params, "body"),
+                    sizeof(lines_buf[0]));
+            lines[0] = lines_buf[0];
+            n = 1;
+        }
+        sp1_display_status_set(title ? title : "Status", lines, n);
+    } else if (strcmp(command, "display.clear") == 0) {
+        sp1_display_card_clear(param_str(params, "id"));
+        const cJSON *st = params ? cJSON_GetObjectItem(params, "status") : NULL;
+        if (cJSON_IsTrue(st)) sp1_display_status_clear();
+    } else {
+        return command_error("unsupported", "unknown display command");
+    }
+    sp1_display_status_t ds;
+    sp1_display_status_get(&ds);
+    cJSON *payload = cJSON_CreateObject();
+    cJSON_AddNumberToObject(payload, "card_depth", sp1_display_card_depth());
+    if (ds.set) {
+        cJSON_AddStringToObject(payload, "status_title", ds.title);
+        cJSON_AddNumberToObject(payload, "status_lines", ds.n_lines);
+    } else {
+        cJSON_AddNullToObject(payload, "status_title");
+        cJSON_AddNumberToObject(payload, "status_lines", 0);
+    }
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "ok", true);
+    cJSON_AddItemToObject(result, "payload", payload);
+    return result;
+}
 #endif
 
 #if CONFIG_MUSE_WAKEWORD_ENABLE
@@ -4155,6 +4254,9 @@ static cJSON *on_ws_command(
     }
     if (strncmp(command, "ble.repeater_", 13) == 0) {
         return ble_repeater_command(command);
+    }
+    if (strncmp(command, "display.", 8) == 0) {
+        return display_command(command, params);
     }
 #endif
 #if CONFIG_MUSE_WAKEWORD_ENABLE
