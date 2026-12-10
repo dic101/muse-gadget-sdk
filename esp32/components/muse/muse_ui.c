@@ -238,6 +238,9 @@ bool muse_ui_volume_swiping(void)
     return s_volume_swiping;
 }
 static lv_obj_t *s_settings;
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+static lv_obj_t *s_games;  /* SP1 swipe compass: right = games (puck-lab#14) */
+#endif
 static lv_obj_t *s_status;     /* the Status page, one swipe right of the home */
 /* Page dots, at most: the latest reply (CONFIG_MUSE_LATEST_REPLY), Status
  * (the v1.0 home), the face or home, Settings; s_ndots of them are made. */
@@ -1975,7 +1978,17 @@ static void build_screen(void)
             /* Status <- swipe right - home - swipe left -> Settings. */
             s_status = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT);
         }
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+        /* SP1 compass: games <- swipe right - home - swipe left -> Settings. */
+        s_games = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT);
+        lv_obj_set_scrollbar_mode(s_games, LV_SCROLLBAR_MODE_OFF);
+        muse_theme_set_style_bg_color(s_games, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(s_games, LV_OPA_COVER, 0);
+        left_pages = true;
+        s_face = lv_tileview_add_tile(s_tv, 1, 0, LV_DIR_HOR);
+#else
         s_face = lv_tileview_add_tile(s_tv, s_home ? 1 : 0, 0, s_home ? LV_DIR_HOR : LV_DIR_RIGHT);
+#endif
 #endif
         if (s_status) {
             lv_obj_set_scrollbar_mode(s_status, LV_SCROLLBAR_MODE_OFF);
@@ -1992,7 +2005,11 @@ static void build_screen(void)
 #if CONFIG_MUSE_LATEST_REPLY
         s_settings = lv_tileview_add_tile(s_tv, s_home ? 3 : 2, 0, LV_DIR_LEFT);
 #else
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+        s_settings = lv_tileview_add_tile(s_tv, 2, 0, LV_DIR_LEFT);
+#else
         s_settings = lv_tileview_add_tile(s_tv, s_home ? 2 : 1, 0, LV_DIR_LEFT);
+#endif
 #endif
         lv_obj_add_event_cb(s_tv, tile_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
         face = s_face;
@@ -2793,7 +2810,11 @@ static void build_overlays(void)
 #else
     const int latest = 0;
 #endif
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    s_ndots = s_tv ? 3 : 0;  /* games, face, Settings */
+#else
     s_ndots = s_tv ? latest + (s_home ? 3 : 2) : 0;
+#endif
     muse_home_geom_t dg;
     muse_home_geom(s_w, s_h, muse_board->round, muse_board->corner_px, &dg);
     for (int i = 0; i < s_ndots; i++) {
@@ -4366,6 +4387,15 @@ esp_err_t muse_ui_start(void)
     if (s_home && s_status) {   /* the Status page is the home's */
         muse_status_build(s_status);
     }
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    if (s_games) {
+        lv_obj_t *label = lv_label_create(s_games);
+        lv_label_set_text(label, "Games\n\nsnowball soon");
+        lv_obj_set_style_text_color(label, lv_color_white(), 0);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(label);
+    }
+#endif
     if (s_settings) {
         muse_settings_ui_build(s_settings);
     } else {

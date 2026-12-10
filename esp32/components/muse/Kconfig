@@ -787,6 +787,31 @@ menu "Muse"
             them. Needs PSRAM. Without it, voice notes go over Home Link's own
             session to its paired VM and replies are shown as text.
 
+    config MUSE_SP1_TTS
+        bool "SP1: speak replies via Kokoro TTS on the LAN"
+        depends on MUSE_HATCH && MUSE_BOARD_WAVESHARE_S3_18
+        default n
+        help
+            Reply text is sent over plain HTTP to a Kokoro TTS server on
+            the LAN and the MP3 played through the speaker (puck-lab#14).
+            Speaker off, volume 0, or any fetch failure falls back to
+            reading-pace captions.
+
+    config MUSE_SP1_TTS_URL
+        string "Kokoro speech endpoint"
+        depends on MUSE_SP1_TTS
+        default "http://10.0.0.109:8000/v1/audio/speech"
+
+    config MUSE_SP1_TTS_VOICE
+        string "Kokoro voice"
+        depends on MUSE_SP1_TTS
+        default "af_bella"
+
+    config MUSE_SP1_TTS_MODEL
+        string "Kokoro model"
+        depends on MUSE_SP1_TTS
+        default "kokoro"
+
     config MUSE_REPLY_NOTIFY
         bool "Flash the screen and ping when a reply arrives"
         depends on MUSE_HATCH && !MUSE_UI_FREEINK

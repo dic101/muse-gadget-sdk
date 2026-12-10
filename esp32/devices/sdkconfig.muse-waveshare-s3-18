@@ -78,3 +78,17 @@ CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
 # actually slept, and how long each power lock kept the chip awake.
 CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
 CONFIG_PM_PROFILING=y
+
+# SP1 Christmas avatar face (puck-lab#14): home background from
+# workspace/devices/<node_id>/face.jpg, fetched by the gadget itself.
+CONFIG_MUSE_AVATAR_FACE=y
+
+# SP1 RAM reclaim for avatar face (puck-lab#14): face cost ~2K internal,
+# link.register held at DMA 16071<16384. Trim BLE msys + Wi-Fi buffers.
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=6
+CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=6
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=6
+
+# SP1 speak-all TTS (puck-lab#14): Kokoro af_bella on AN1.
+CONFIG_MUSE_SP1_TTS=y

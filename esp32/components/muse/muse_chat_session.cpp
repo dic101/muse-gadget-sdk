@@ -64,6 +64,9 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#if CONFIG_MUSE_SP1_TTS
+#include "esp_http_client.h"
+#endif
 #include "esp_tls.h"
 #include "network_proxy_tls.h"
 #include "freertos/FreeRTOS.h"
@@ -136,6 +139,8 @@ static_assert(MP3_BUF > MP3_POLL_ROOM + MP3_HOLD, "reads would stall with the MP
 #define CAPTION_TEXT 1024                  /* a message's text, for captions timed to its speech */
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER || CONFIG_MUSE_LATEST_REPLY
 #define TEXT_MAX (32 * 1024)               /* the whole reply, kept for later review, in PSRAM */
+#elif CONFIG_MUSE_SP1_TTS
+#define TEXT_MAX (4 * 1024)                /* SP1 speak-all: whole reply for Kokoro, in PSRAM */
 #else
 #define TEXT_MAX CAPTION_TEXT
 #endif
@@ -209,6 +214,85 @@ static QueueHandle_t s_cmds, s_events;
 static StreamBufferHandle_t s_in, s_out;
 static std::atomic<uint32_t> s_gen{0};
 static std::atomic<bool> s_resting{false};
+#if CONFIG_MUSE_SP1_TTS
+/* SP1 Kokoro TTS (puck-lab#14): helper task fetches MP3 from AN1 over LAN
+ * HTTP; hatch task drains it into s_turn.mp3. 0 idle 1 busy 2 done 3 failed. */
+struct sp1_tts_job_t { uint32_t gen; char *json; };
+static QueueHandle_t s_sp1_tts_jobs;
+static StreamBufferHandle_t s_sp1_tts_mp3;
+static std::atomic<int> s_sp1_tts_state{0};
+static std::atomic<uint32_t> s_sp1_tts_gen{0};
+static std::atomic<int64_t> s_sp1_tts_last_us{0};
+static size_t s_sp1_tts_text_len;
+static void sp1_tts_task(void *)
+{
+    sp1_tts_job_t job;
+    for (;;) {
+        if (xQueueReceive(s_sp1_tts_jobs, &job, portMAX_DELAY) != pdTRUE) continue;
+        bool ok = false;
+        esp_http_client_config_t cfg = {};
+        cfg.url = CONFIG_MUSE_SP1_TTS_URL;
+        cfg.method = HTTP_METHOD_POST;
+        cfg.timeout_ms = 8000;
+        cfg.buffer_size = 8192;
+        cfg.buffer_size_tx = 1024;
+        cfg.disable_auto_redirect = true;
+        esp_http_client_handle_t c = esp_http_client_init(&cfg);
+        if (c) {
+            esp_http_client_set_header(c, "Content-Type", "application/json");
+            size_t jlen = strlen(job.json);
+            if (esp_http_client_open(c, (int)jlen) == ESP_OK) {
+                size_t off = 0;
+                while (off < jlen) {
+                    int w = esp_http_client_write(c, job.json + off, jlen - off);
+                    if (w <= 0) break;
+                    off += (size_t)w;
+                }
+                if (off == jlen && esp_http_client_fetch_headers(c) >= 0 &&
+                    esp_http_client_get_status_code(c) == 200) {
+                    esp_http_client_set_timeout_ms(c, 1000);
+                    static uint8_t buf[2048];
+                    bool first = true, bad = false;
+                    int64_t start = esp_timer_get_time(), last = start;
+                    for (;;) {
+                        if (job.gen != s_gen.load() || job.gen != s_sp1_tts_gen.load()) { bad = true; break; }
+                        int r = esp_http_client_read(c, (char *)buf, sizeof(buf));
+                        if (r > 0) {
+                            if (first) {
+                                first = false;
+                                bool mp3 = (r >= 3 && !memcmp(buf, "ID3", 3)) ||
+                                           (r >= 2 && buf[0] == 0xFF && (buf[1] & 0xE0) == 0xE0);
+                                if (!mp3) { bad = true; break; }
+                            }
+                            last = esp_timer_get_time();
+                            s_sp1_tts_last_us = last;
+                            size_t sent = 0;
+                            while (sent < (size_t)r) {
+                                if (job.gen != s_gen.load()) { bad = true; break; }
+                                sent += xStreamBufferSend(s_sp1_tts_mp3, buf + sent, r - sent,
+                                                           pdMS_TO_TICKS(100));
+                            }
+                            if (bad) break;
+                        } else if (r == 0) {
+                            ok = !first && esp_http_client_is_complete_data_received(c);
+                            break;
+                        } else if (r == -ESP_ERR_HTTP_EAGAIN) {
+                            int64_t now = esp_timer_get_time();
+                            if (now - last > 10000000LL || now - start > 120000000LL) { bad = true; break; }
+                        } else { bad = true; break; }
+                    }
+                    if (bad) ok = false;
+                }
+            }
+            esp_http_client_close(c);
+            esp_http_client_cleanup(c);
+        }
+        heap_caps_free(job.json);
+        ESP_LOGI(TAG, "sp1 tts fetch %s", ok ? "done" : "failed");
+        if (job.gen == s_sp1_tts_gen.load()) s_sp1_tts_state = ok ? 2 : 3;
+    }
+}
+#endif
 
 /* ---- Connection ---- */
 
@@ -1371,6 +1455,16 @@ static void turn_finish(void)
     s_turn.phase = P_IDLE;
     s_turn.dict_id = s_turn.chat_id = 0;
     s_turn.tts_msg = -1;
+#if CONFIG_MUSE_SP1_TTS
+    s_sp1_tts_jobs = xQueueCreateWithCaps(1, sizeof(sp1_tts_job_t), MALLOC_CAP_SPIRAM);
+    s_sp1_tts_mp3 = xStreamBufferCreateWithCaps(128 * 1024, 1, MALLOC_CAP_SPIRAM);
+    if (!s_sp1_tts_jobs || !s_sp1_tts_mp3 ||
+        xTaskCreatePinnedToCoreWithCaps(sp1_tts_task, "sp1_tts", 8192, nullptr, 4, nullptr, 1,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        ESP_LOGW(TAG, "sp1 tts helper unavailable; replies shown at reading pace");
+        s_sp1_tts_jobs = nullptr;
+    }
+#endif
     s_turn.silent = false;
     s_turn.mp3_len = 0;
 #if CONFIG_MUSE_PHOTO_NOTES
@@ -2641,6 +2735,49 @@ static void start_tts(void)
          * end. decode() plays it at the speaker's volume, captions following,
          * and finishes the message once it's drained.
          */
+#if CONFIG_MUSE_SP1_TTS
+        if (s_sp1_tts_jobs && s_turn.texts && muse_settings_speaker_on() &&
+            muse_settings_volume() > 0 && muse_wifi_connected()) {
+            if (s_sp1_tts_state.load() != 0) return;  /* helper unwinding; retry */
+            const char *text = s_turn.texts + i * TEXT_MAX;
+            cJSON *body = cJSON_CreateObject();
+            if (body) {
+                cJSON_AddStringToObject(body, "model", CONFIG_MUSE_SP1_TTS_MODEL);
+                cJSON_AddStringToObject(body, "input", text);
+                cJSON_AddStringToObject(body, "voice", CONFIG_MUSE_SP1_TTS_VOICE);
+                cJSON_AddStringToObject(body, "response_format", "mp3");
+                char *json = cJSON_PrintUnformatted(body);
+                cJSON_Delete(body);
+                if (json) {
+                    xStreamBufferReset(s_sp1_tts_mp3);
+                    s_sp1_tts_gen = s_turn.gen;
+                    s_sp1_tts_last_us = now_us();
+                    s_sp1_tts_text_len = strlen(text);
+                    s_sp1_tts_state = 1;
+                    sp1_tts_job_t job{s_turn.gen, json};
+                    if (xQueueSend(s_sp1_tts_jobs, &job, 0) == pdTRUE) {
+                        m.pcm_start = s_turn.pcm_out;
+                        m.pcm_frames = (uint32_t)(s_sp1_tts_text_len * MIC_RATE / SPEECH_CHARS_PER_S);
+                        m.tts = TTS_ACTIVE;
+                        s_turn.tts_msg = i;
+                        s_turn.silent = false;
+                        s_turn.mp3_len = 0;
+                        s_turn.mp3_ended = false;
+                        s_turn.kbps = 0;
+                        s_turn.down_rate = 0;
+                        mp3dec_init(&s_turn.dec);
+                        mark(M_TTS);
+                        ESP_LOGI(TAG, "speaking message %s (%u chars) via Kokoro %s",
+                                 m.id, (unsigned)s_sp1_tts_text_len, CONFIG_MUSE_SP1_TTS_VOICE);
+                        show_reply_start(m);
+                        return;
+                    }
+                    s_sp1_tts_state = 0;
+                    heap_caps_free(json);
+                }
+            }
+        }
+#endif
         m.pcm_start = s_turn.pcm_out;
         /* Paced to the text kept: a reply longer than CAPTION_TEXT shows what
          * was kept at reading pace, not stretched over the whole reply's time
@@ -2799,6 +2936,36 @@ static void decode(void)
         s_turn.tts_msg = -1;
     }
 }
+
+#if CONFIG_MUSE_SP1_TTS
+static void sp1_tts_poll(void)
+{
+    if (s_turn.tts_msg < 0 || s_turn.silent || s_turn.mp3_ended) return;
+    if (s_sp1_tts_gen.load() != s_turn.gen) return;
+    size_t room = MP3_BUF - s_turn.mp3_len;
+    if (room) {
+        size_t got = xStreamBufferReceive(s_sp1_tts_mp3, s_turn.mp3 + s_turn.mp3_len, room, 0);
+        s_turn.mp3_len += got;
+        if (got) mark(M_MP3);
+    }
+    int st = s_sp1_tts_state.load();
+    bool empty = xStreamBufferBytesAvailable(s_sp1_tts_mp3) == 0;
+    if (st == 1 && esp_timer_get_time() - s_sp1_tts_last_us.load() > 15000000LL &&
+        s_turn.mp3_len == 0) st = 3;  /* watchdog: no bytes */
+    if ((st == 2 || st == 3) && empty) {
+        s_sp1_tts_state = 0;
+        if (st == 2 || s_turn.mp3_len > 0 || s_turn.kbps > 0) {
+            s_turn.mp3_ended = true;
+        } else {
+            /* AN1 down: fall back to reading-pace silence. */
+            ESP_LOGW(TAG, "sp1 tts unavailable, showing at reading pace");
+            msg_t &m = s_turn.msgs[s_turn.tts_msg];
+            m.pcm_frames = (uint32_t)(s_sp1_tts_text_len * MIC_RATE / TEXT_CHARS_PER_S);
+            s_turn.silent = true;
+        }
+    }
+}
+#endif
 
 /* Ends the turn once the reply is complete and spoken, or on timeouts. */
 static void check_turn(void)
@@ -3403,6 +3570,9 @@ static void hatch_task(void *arg)
         }
         if (s_turn.phase == P_WAIT_REPLY) {
             start_tts();
+#if CONFIG_MUSE_SP1_TTS
+            sp1_tts_poll();
+#endif
             decode();
         }
         if (!s_connected) {
