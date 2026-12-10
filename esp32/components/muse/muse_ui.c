@@ -603,7 +603,8 @@ static uint16_t *s_face_bg_buf;
  * the pixels (muse_ui_face_bg_set, any task; taken by the frame tick). */
 #define FACE_BG_NONE ((uintptr_t)1)
 static atomic_uintptr_t s_face_bg_next;
-static bool s_face_bg_reply;   /* a reply's page holds the face: Pixel Muse and plain black for it */
+static bool s_face_bg_reply;
+static int s_roll_deg; /* SP1 avatar roll, 0.1deg units; fwd for face_bg_visibility */   /* a reply's page holds the face: Pixel Muse and plain black for it */
 
 /* The avatar face is drawn now (LVGL task). */
 static bool face_bg_up(void)
@@ -616,7 +617,7 @@ static void face_bg_visibility(void)
     if (!s_face_bg || !s_canvas) {
         return;
     }
-    bool up = face_bg_up();
+    bool up = face_bg_up() && s_roll_deg == 0; /* rolled: procedural character, rotated; face image transform renders blank */
     lv_obj_set_flag(s_face_bg, LV_OBJ_FLAG_HIDDEN, !up);
     lv_obj_set_flag(s_canvas, LV_OBJ_FLAG_HIDDEN, up);   /* the avatar is the face: no Pixel Muse */
 }
@@ -4066,7 +4067,6 @@ static void volume_watch(void)
 typedef struct { lv_obj_t *obj; float x, y, vx, vy, r; } sp1_ball_t;
 static sp1_ball_t s_balls[SP1_BALLS];
 static bool s_balls_built;
-static int s_roll_deg; /* 0, 900, -900 (0.1deg units) */
 
 static void sp1_music_cb(lv_event_t *e)
 {
@@ -4122,15 +4122,23 @@ static void sp1_tick(void)
     /* Avatar roll on home: snap face+canvas 90deg past ~45deg tilt */
     if (s_face_active && sp1_trampoline_state() == SP1_IDLE &&
         a.mag > 850 && a.mag < 1150) {
+        /* IMU axes are rotated vs display (Dave tilt test + serial log
+         * 2026-12-10): left/right roll drives a.y, forward/back drives
+         * a.x. Roll triggers on a.y only. */
         int want = 0;
-        if (a.x > 700 && a.x > (a.y < 0 ? -a.y : a.y)) want = -900;
-        else if (a.x < -700 && -a.x > (a.y < 0 ? -a.y : a.y)) want = 900;
-        else if (a.x > -450 && a.x < 450) want = 0;
+        if (a.y > 700 && a.y > (a.x < 0 ? -a.x : a.x)) want = 900;
+        else if (a.y < -700 && -a.y > (a.x < 0 ? -a.x : a.x)) want = -900;
+        else if (a.y > -450 && a.y < 450) want = 0;
         else want = s_roll_deg; /* hysteresis band */
         if (want != s_roll_deg) {
             s_roll_deg = want;
-            if (s_face_bg) lv_obj_set_style_transform_rotation(s_face_bg, want, 0);
-            if (s_canvas) lv_obj_set_style_transform_rotation(s_canvas, want, 0);
+            face_bg_visibility(); /* rolled: hide face image, show canvas */
+            if (s_canvas) {
+                lv_obj_set_style_transform_pivot_x(s_canvas, s_canvas_px / 2, 0);
+                lv_obj_set_style_transform_pivot_y(s_canvas, s_canvas_px / 2, 0);
+                lv_obj_set_style_transform_rotation(s_canvas, want, 0);
+                lv_obj_invalidate(lv_obj_get_parent(s_canvas));
+            }
             ESP_LOGI(TAG, "sp1 avatar roll %d (x %d y %d z %d)", want, (int)a.x, (int)a.y, (int)a.z);
         }
     }
