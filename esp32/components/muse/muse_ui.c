@@ -60,6 +60,9 @@
 #include "muse_icons.h"
 #include "muse_input.h"
 #include "muse_chat.h"
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+#include "boards/sp1_trampoline.h"
+#endif
 #include "muse_console.h"
 #include "muse_lang.h"
 #include "muse_link.h"
@@ -185,6 +188,10 @@ static bool s_note_listening;   /* a toggled note is recording: keep its face up
 /* True while the face tile is the visible tile. Updated in the LVGL task;
  * read from any task (single word, benign if briefly stale). */
 static volatile bool s_face_active = true;
+static volatile bool s_games_active;
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+static lv_obj_t *s_games_fwd;
+#endif
 static lv_obj_t *s_face;
 
 static void update_tileview_swipe(void)
@@ -203,6 +210,9 @@ static void tile_changed_cb(lv_event_t *e)
 {
     lv_obj_t *tv = lv_event_get_target(e);
     s_face_active = (lv_tileview_get_tile_active(tv) == s_face);
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    s_games_active = (s_games_fwd && lv_tileview_get_tile_active(tv) == s_games_fwd);
+#endif
 #if CONFIG_MUSE_LATEST_REPLY
     muse_latest_reply_set_visible(lv_tileview_get_tile_active(tv) == muse_latest_reply_tile());
 #endif
@@ -1980,7 +1990,7 @@ static void build_screen(void)
         }
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
         /* SP1 compass: games <- swipe right - home - swipe left -> Settings. */
-        s_games = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT);
+        s_games = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT); s_games_fwd = s_games;
         lv_obj_set_scrollbar_mode(s_games, LV_SCROLLBAR_MODE_OFF);
         muse_theme_set_style_bg_color(s_games, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(s_games, LV_OPA_COVER, 0);
@@ -4049,6 +4059,113 @@ static void volume_watch(void)
     }
 }
 
+
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+/* ---- SP1 next build: avatar roll + snowball + Music Assistant (puck-lab#14) ---- */
+#define SP1_BALLS 10
+typedef struct { lv_obj_t *obj; float x, y, vx, vy, r; } sp1_ball_t;
+static sp1_ball_t s_balls[SP1_BALLS];
+static bool s_balls_built;
+static int s_roll_deg; /* 0, 900, -900 (0.1deg units) */
+
+static void sp1_music_cb(lv_event_t *e)
+{
+    const char *cmd = lv_event_get_user_data(e);
+    char *msg = malloc(96);
+    if (!msg) return;
+    snprintf(msg, 96, "[SP1 music] %s", cmd);
+    muse_hatch_text_turn(msg); /* takes ownership; Matty drives HA/MA */
+}
+
+static void sp1_games_build(void)
+{
+    if (!s_games || s_balls_built) return;
+    s_balls_built = true;
+    lv_obj_t *title = lv_label_create(s_games);
+    lv_label_set_text(title, "Snowball\ntilt to roll");
+    lv_obj_set_style_text_color(title, lv_color_white(), 0);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 18);
+    static const uint32_t cols[SP1_BALLS] = {0xffffff,0xdfefff,0xffffff,0xc1272d,0xffffff,0x2e7d46,0xffffff,0xdfefff,0xffffff,0xf4aaa0};
+    for (int i = 0; i < SP1_BALLS; i++) {
+        float r = 12 + (i % 4) * 5;
+        s_balls[i].r = r;
+        s_balls[i].x = 40 + (i * 31) % 280;
+        s_balls[i].y = 90 + (i * 47) % 180;
+        lv_obj_t *o = lv_obj_create(s_games);
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(o, (int)(r * 2), (int)(r * 2));
+        lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(o, lv_color_hex(cols[i]), 0);
+        lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(o, 0, 0);
+        lv_obj_set_pos(o, (int)(s_balls[i].x - r), (int)(s_balls[i].y - r));
+        s_balls[i].obj = o;
+    }
+    const char *labels[2] = {"Play music", "Mute all"};
+    const char *cmds[2] = {"play music via Music Assistant", "mute all Music Assistant players"};
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *btn = lv_button_create(s_games);
+        lv_obj_set_size(btn, 140, 44);
+        lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, i ? 80 : -80, -86);
+        lv_obj_add_event_cb(btn, sp1_music_cb, LV_EVENT_CLICKED, (void *)cmds[i]);
+        lv_obj_t *l = lv_label_create(btn);
+        lv_label_set_text(l, labels[i]);
+        lv_obj_center(l);
+    }
+}
+
+static void sp1_tick(void)
+{
+    sp1_accel_t a;
+    if (!sp1_trampoline_accel_snapshot(&a)) return;
+    /* Avatar roll on home: snap face+canvas 90deg past ~45deg tilt */
+    if (s_face_active && sp1_trampoline_state() == SP1_IDLE &&
+        a.mag > 850 && a.mag < 1150) {
+        int want = 0;
+        if (a.x > 700 && a.x > (a.y < 0 ? -a.y : a.y)) want = -900;
+        else if (a.x < -700 && -a.x > (a.y < 0 ? -a.y : a.y)) want = 900;
+        else if (a.x > -450 && a.x < 450) want = 0;
+        else want = s_roll_deg; /* hysteresis band */
+        if (want != s_roll_deg) {
+            s_roll_deg = want;
+            if (s_face_bg) lv_obj_set_style_transform_rotation(s_face_bg, want, 0);
+            if (s_canvas) lv_obj_set_style_transform_rotation(s_canvas, want, 0);
+            ESP_LOGI(TAG, "sp1 avatar roll %d (x %d y %d z %d)", want, (int)a.x, (int)a.y, (int)a.z);
+        }
+    }
+    /* Snowball physics */
+    if (!s_games_active || !s_balls_built) return;
+    float gx = a.x / 1000.0f * 0.55f, gy = -a.y / 1000.0f * 0.55f;
+    gx = gx > 1 ? 1 : gx < -1 ? -1 : gx;
+    gy = gy > 1 ? 1 : gy < -1 ? -1 : gy;
+    const float Wpx = 368, floor_y = 448 - 150; /* above music buttons + catcher */
+    for (int i = 0; i < SP1_BALLS; i++) {
+        sp1_ball_t *b = &s_balls[i];
+        b->vx = (b->vx + gx) * 0.985f;
+        b->vy = (b->vy + gy + 0.12f) * 0.985f;
+        b->x += b->vx; b->y += b->vy;
+        if (b->x < b->r) { b->x = b->r; b->vx = -b->vx * 0.72f; }
+        if (b->x > Wpx - b->r) { b->x = Wpx - b->r; b->vx = -b->vx * 0.72f; }
+        if (b->y < 70 + b->r) { b->y = 70 + b->r; b->vy = -b->vy * 0.72f; }
+        if (b->y > floor_y - b->r) { b->y = floor_y - b->r; b->vy = -b->vy * 0.72f; b->vx *= 0.96f; }
+        for (int k = i + 1; k < SP1_BALLS; k++) {
+            sp1_ball_t *c = &s_balls[k];
+            float dx = c->x - b->x, dy = c->y - b->y, rr = b->r + c->r;
+            float d2 = dx * dx + dy * dy;
+            if (d2 > 0.01f && d2 < rr * rr) {
+                float d = sqrtf(d2), push = (rr - d) / d * 0.5f;
+                b->x -= dx * push; b->y -= dy * push;
+                c->x += dx * push; c->y += dy * push;
+                float tvx = b->vx; b->vx = c->vx * 0.9f; c->vx = tvx * 0.9f;
+                float tvy = b->vy; b->vy = c->vy * 0.9f; c->vy = tvy * 0.9f;
+            }
+        }
+        lv_obj_set_pos(b->obj, (int)(b->x - b->r), (int)(b->y - b->r));
+    }
+}
+#endif
+
 static void frame_tick_body(void)
 {
 #if CONFIG_MUSE_PIXEL_AVATAR
@@ -4085,6 +4202,9 @@ static void frame_tick_body(void)
     notify_sync();
 #endif
     face_bg_sync();
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    sp1_tick();
+#endif
     volume_hint_sync();
     s_avatar_up = false;   /* until this frame gets to drawing Muse */
     float mode_t;
@@ -4388,13 +4508,7 @@ esp_err_t muse_ui_start(void)
         muse_status_build(s_status);
     }
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
-    if (s_games) {
-        lv_obj_t *label = lv_label_create(s_games);
-        lv_label_set_text(label, "Games\n\nsnowball soon");
-        lv_obj_set_style_text_color(label, lv_color_white(), 0);
-        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_center(label);
-    }
+    sp1_games_build();
 #endif
     if (s_settings) {
         muse_settings_ui_build(s_settings);

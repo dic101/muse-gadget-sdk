@@ -45,6 +45,11 @@ enum {
     C_SHADOW,
     C_HEART,
     C_WHITE,
+    C_COAT,      /* SP1 Christmas coat */
+    C_COATD,
+    C_HAT,       /* elf hat green */
+    C_HATD,
+    C_GOLD,
     C_COUNT,
 };
 
@@ -93,6 +98,11 @@ static const uint32_t FIXED[C_COUNT] = {
     [C_SHADOW] = 0x16101f,
     [C_HEART] = 0xff4f8b,
     [C_WHITE] = 0xffffff,
+    [C_COAT] = 0xc1272d,
+    [C_COATD] = 0x8f1d22,
+    [C_HAT] = 0x2e7d46,
+    [C_HATD] = 0x1f5c33,
+    [C_GOLD] = 0xd9a441,
 };
 
 static rgb_t s_scheme[5];      /* live, blended: f0..f3, acc */
@@ -662,7 +672,7 @@ static void draw_avatar(const avatar_t *j, const limb_t arms[2], const limb_t fe
                 if (arm_row[a] && in_limb(&arm_q[a], fx, fy, &lx, &ly)) {
                     s_mask[y * W + x] = M_ARM;
                     int32_t nx = ((lx * QF(0.85f)) >> Q) + (a ? QF(0.25f) : -QF(0.25f));
-                    px(x, y, fur(nx, (ly * QF(0.8f)) >> Q, x, y, ox, oy));
+                    px(x, y, ly > QF(0.55f) ? C_BL : (nx > 0 ? C_COATD : C_COAT)); /* Christmas sleeve, cream paw */
                     arm = true;
                 }
             }
@@ -699,8 +709,14 @@ static void draw_avatar(const avatar_t *j, const limb_t arms[2], const limb_t fe
                     px(x, y, c);
                 } else {
                     s_mask[y * W + x] = M_BODY;
-                    /* Fur darkens where it tucks around the face. */
-                    if (ff < QF(1.75f) && (ff < QF(1.3f) || b < ((QF(1.75f) - ff) * QF(1.4f)) >> Q)) {
+                    if (y > j->fy + j->fb * 0.72f) {
+                        /* SP1 Christmas coat: red, white centre trim + hem, gold toggles */
+                        float dxc = x + 0.5f - j->cx;
+                        if (y > j->cy + j->b - 3.0f) px(x, y, C_WHITE);
+                        else if (dxc > -1.6f && dxc < 1.6f) px(x, y, C_WHITE);
+                        else if ((y % 7 == 0) && dxc > 1.6f && dxc < 3.6f) px(x, y, C_GOLD);
+                        else px(x, y, (ux > 0 || b < QF(0.25f)) ? C_COATD : C_COAT);
+                    } else if (ff < QF(1.75f) && (ff < QF(1.3f) || b < ((QF(1.75f) - ff) * QF(1.4f)) >> Q)) {
                         px(x, y, ff < QF(1.3f) ? C_OUT2 : C_BD);
                     } else {
                         px(x, y, fur((ux * QF(0.95f)) >> Q, (uy * QF(0.95f)) >> Q, x, y, ox, oy));
@@ -1214,6 +1230,22 @@ void muse_pixel_render(const muse_pose_t *p)
     previous_mode = mode;
     previous_t = p->t;
     draw_avatar(&j, arms, feet);
+    {   /* SP1 Christmas elf hat: green cone leaning right, red zigzag, white band+pompom */
+        int hx = iround(j.cx), hy = iround(j.cy - j.b);
+        for (int r = 0; r < 9; r++) {
+            int y = hy - 1 + r;
+            int lean = r < 4 ? (4 - r) * 2 : 0;
+            int half = 4 + r;
+            for (int x = hx - half + lean; x <= hx + half; x++) {
+                if (r >= 7) px(x, y, C_WHITE);                    /* fur band */
+                else if (r == 6) px(x, y, ((x - hx) & 3) < 2 ? C_COAT : C_HAT); /* zigzag */
+                else px(x, y, x > hx + lean ? C_HATD : C_HAT);
+            }
+        }
+        for (int dy = -2; dy <= 2; dy++)
+            for (int dx = -2; dx <= 2; dx++)
+                if (dx * dx + dy * dy <= 5) px(hx + 13 + dx, hy - 2 + dy, C_WHITE); /* pompom */
+    }
 
     /* ---- face ---- */
     float eye_y = j.fy - 0.5f;

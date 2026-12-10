@@ -41,3 +41,8 @@ void sp1_trampoline_status(sp1_status_t *out);
 sp1_state_t sp1_trampoline_state(void);
 /* Newest first; returns entries filled (<= max). */
 int sp1_trampoline_history(sp1_history_entry_t *out, int max);
+
+/* Latest accel sample (mg), published by counting task; false if none yet.
+ * For avatar roll / snowball gravity — never read IMU directly elsewhere. */
+typedef struct { int32_t x, y, z, mag; uint32_t now_ms; } sp1_accel_t;
+bool sp1_trampoline_accel_snapshot(sp1_accel_t *out);

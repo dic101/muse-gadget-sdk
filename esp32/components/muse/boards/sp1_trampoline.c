@@ -320,6 +320,16 @@ sp1_state_t sp1_trampoline_state(void)
     return state;
 }
 
+static sp1_accel_t s_accel; static bool s_accel_valid;
+bool sp1_trampoline_accel_snapshot(sp1_accel_t *out)
+{
+    if (!s_lock) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool ok = s_accel_valid; if (ok) *out = s_accel;
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
 int sp1_trampoline_history(sp1_history_entry_t *out, int max)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -363,6 +373,7 @@ static void trampoline_task(void *arg)
         int32_t mag = sp1_magnitude_mg(a.x, a.y, a.z);
         sp1_session_t ended;
         xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_accel = (sp1_accel_t){ a.x, a.y, a.z, mag, now }; s_accel_valid = true;
         sp1_state_t state = s_workout.state;
         unsigned ev = sp1_workout_update(&s_workout, mag, now, &ended);
         uint32_t count = s_workout.core.count;
