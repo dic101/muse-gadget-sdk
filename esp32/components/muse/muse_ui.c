@@ -4079,8 +4079,12 @@ static void sp1_music_task(void *arg)
     snprintf(url, sizeof(url), "http://10.0.0.61:3340/intent/%s", action);
     esp_http_client_config_t cfg = {
         .url = url,
-        .timeout_ms = 5000,
+        .timeout_ms = 8000,
         .method = HTTP_METHOD_GET,
+        .buffer_size = 1024,
+        .buffer_size_tx = 1024,
+        .user_agent = "sp1-music/1.0",
+        .keep_alive_enable = false,
     };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (c) {
@@ -4091,14 +4095,16 @@ static void sp1_music_task(void *arg)
     } else {
         ESP_LOGW("sp1-music", "%s: http init failed", action);
     }
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 static void sp1_music_cb(lv_event_t *e)
 {
     const char *action = lv_event_get_user_data(e);
+    ESP_LOGI("sp1-music", "click %s", action);
+    muse_state_set_caption("Music: %s", action);
     BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-        sp1_music_task, "sp1_music", 6144, (void *)action, 3, NULL, 0,
+        sp1_music_task, "sp1_music", 8192, (void *)action, 3, NULL, 0,
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (ok != pdPASS) ESP_LOGW("sp1-music", "%s: task create failed", action);
 }
