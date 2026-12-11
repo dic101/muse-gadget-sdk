@@ -92,6 +92,7 @@
 #include "boards/sp1_ble_scanner.h"
 #include "boards/sp1_trampoline.h"
 #include "boards/sp1_display.h"
+#include "boards/sp1_sd.h"
 #endif
 /* Developer > Tests > Vibration: through the
  * production haptics engine, which runs with musegadgets BLE (mg_ble.c); the
@@ -254,7 +255,7 @@ static lv_obj_t *s_weather, *s_weatherxm;
 static lv_obj_t *s_sp1;
 static lv_obj_t *s_home_sp1;
 static lv_obj_t *s_sp1_batt, *s_sp1_signal, *s_sp1_ssid, *s_sp1_ip, *s_sp1_chan;
-static lv_obj_t *s_sp1_ble_sw, *s_sp1_ble_seen, *s_sp1_tramp, *s_sp1_about;
+static lv_obj_t *s_sp1_ble_sw, *s_sp1_ble_seen, *s_sp1_tramp, *s_sp1_about, *s_sp1_sd;
 static lv_obj_t *s_sp1_bright_sl, *s_sp1_bright_val, *s_sp1_vol_sl, *s_sp1_vol_val;
 static lv_obj_t *s_sp1_status, *s_sp1_status_title, *s_sp1_status_lines;
 #endif
@@ -2481,6 +2482,18 @@ static void on_sp1_ble_sw(lv_event_t *e)
         lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+static void on_sp1_speaker_sw(lv_event_t *e)
+{
+    muse_settings_set_speaker_on(
+        lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void on_sp1_sleep_charged_sw(lv_event_t *e)
+{
+    muse_settings_set_sleep_when_charged(
+        lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 static void on_sp1_bright(lv_event_t *e)
 {
     int v = lv_slider_get_value(s_sp1_bright_sl);
@@ -2523,6 +2536,10 @@ static void build_sp1_page(lv_obj_t *tile)
     s_sp1_vol_sl = slider(list, "Volume", 0, 100, muse_settings_volume(),
                           &s_sp1_vol_val, on_sp1_volume);
     set_val(s_sp1_vol_val, "%d%%", muse_settings_volume());
+    switch_row(list, "Speaker", muse_settings_speaker_on(), on_sp1_speaker_sw);
+    switch_row(list, "Sleep when charged", muse_settings_sleep_when_charged(),
+               on_sp1_sleep_charged_sw);
+    s_sp1_sd = info_row(list, "SD card");
     s_sp1_tramp = info_row(list, "Trampoline");
     s_sp1_about = info_row(list, "About");
     row(list, LV_SYMBOL_HOME, "HA status", NULL, on_nav,
@@ -2626,6 +2643,11 @@ static void tick_sp1(void)
         }
     }
     set_text(s_sp1_tramp, buf);
+    if (s_sp1_sd) {
+        char sd[64];
+        sp1_sd_status(sd, sizeof(sd));
+        set_text(s_sp1_sd, sd);
+    }
     snprintf(buf, sizeof(buf), "SP1 %s", esp_app_get_description()->version);
     set_text(s_sp1_about, buf);
 }

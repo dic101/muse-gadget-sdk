@@ -1121,9 +1121,14 @@ void muse_pixel_render(const muse_pose_t *p)
     float squash = 1.0f - (1.0f - pop) * 0.35f + sinf(pop * 3.1416f) * 0.06f;
 
     float breathe = sinf(t * breathe_rate + 1.0f) * 0.03f;
+    /* Voice modes: shrink a little so the aura/rings clear the head
+     * instead of hazing over it (Dave, 2026-12-10). */
+    bool voice = mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_THINKING ||
+                 mode == MUSE_MODE_SPEAKING;
+    float vscale = voice ? 0.86f : 1.0f;
     avatar_t j;
-    j.a = 16.0f * (1 + breathe) * (2.0f - squash) + level * 0.8f;
-    j.b = 23.0f * (1 - breathe) * squash;
+    j.a = (16.0f * (1 + breathe) * (2.0f - squash) + level * 0.8f) * vscale;
+    j.b = 23.0f * (1 - breathe) * squash * vscale;
     j.cx = 32.0f + lean;
     j.cy = 56.5f - j.b + bob * 0.5f - hop;   /* feet stay near the ground */
     j.fa = j.a * 0.66f;
@@ -1133,8 +1138,8 @@ void muse_pixel_render(const muse_pose_t *p)
     if (mode == MUSE_MODE_SPEAKING) j.fy += speech.nod * .8f;
 
     /* ---- background layers ---- */
-    float aura_r = 29.0f + level * 4.0f + sinf(t * 1.5f) * 1.0f;
-    float aura_s = (0.75f * boot + level * 0.4f) * fade;
+    float aura_r = (voice ? 23.0f : 26.0f) + level * 3.0f + sinf(t * 1.5f) * 1.0f;
+    float aura_s = ((voice ? 0.35f : 0.5f) * boot + level * 0.25f) * fade;
     draw_aura(j.cx, j.cy - 3, aura_r, aura_s);
     if (mode == MUSE_MODE_LISTENING) {
         draw_rings(j.cx, j.fy + 2, t, level, 0.9f);

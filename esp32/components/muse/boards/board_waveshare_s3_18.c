@@ -47,6 +47,7 @@
 #include "sp1_trampoline.h"   /* SP1 slice 1+2: bounce counting task */
 #include "sp1_ble_scanner.h"
 #include "sp1_display.h"
+#include "sp1_sd.h"
 
 static const char *TAG = "board";
 
@@ -84,6 +85,8 @@ static esp_err_t init(void)
         ESP_LOGW(TAG, "SP1 BLE scanner task failed to start");
     if (sp1_display_start() != ESP_OK)
         ESP_LOGW(TAG, "SP1 display task failed to start");
+    if (sp1_sd_start() != ESP_OK)
+        ESP_LOGW(TAG, "SP1 SD probe task failed to start");
     ESP_RETURN_ON_ERROR(muse_gpio_button_init(&s_boot, BOOT_GPIO), TAG, "boot button");
     ESP_RETURN_ON_ERROR(reset_panel_and_touch(), TAG, "panel reset");
     if (muse_pmu_init(bsp_i2c_get_handle(), true) != ESP_OK) {

@@ -4102,12 +4102,15 @@ static void sp1_games_build(void)
         lv_obj_set_pos(o, (int)(s_balls[i].x - r), (int)(s_balls[i].y - r));
         s_balls[i].obj = o;
     }
-    const char *labels[2] = {"Play music", "Mute all"};
-    const char *cmds[2] = {"play music via Music Assistant", "mute all Music Assistant players"};
-    for (int i = 0; i < 2; i++) {
+    const char *labels[4] = {"Play", "Pause", "Next", "Mute"};
+    const char *cmds[4] = {"play music via Music Assistant",
+                           "pause Music Assistant",
+                           "next track via Music Assistant",
+                           "mute all Music Assistant players"};
+    for (int i = 0; i < 4; i++) {
         lv_obj_t *btn = lv_button_create(s_games);
-        lv_obj_set_size(btn, 140, 44);
-        lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, i ? 80 : -80, -86);
+        lv_obj_set_size(btn, 76, 44);
+        lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, -123 + i * 82, -86);
         lv_obj_add_event_cb(btn, sp1_music_cb, LV_EVENT_CLICKED, (void *)cmds[i]);
         lv_obj_t *l = lv_label_create(btn);
         lv_label_set_text(l, labels[i]);
@@ -4144,7 +4147,9 @@ static void sp1_tick(void)
     }
     /* Snowball physics */
     if (!s_games_active || !s_balls_built) return;
-    float gx = a.x / 1000.0f * 0.55f, gy = -a.y / 1000.0f * 0.55f;
+    /* IMU axes rotated vs display: a.y = left/right, a.x = fwd/back,
+     * both negated vs screen (Dave tilt test 2026-12-10) */
+    float gx = -a.y / 1000.0f * 0.55f, gy = -a.x / 1000.0f * 0.55f;
     gx = gx > 1 ? 1 : gx < -1 ? -1 : gx;
     gy = gy > 1 ? 1 : gy < -1 ? -1 : gy;
     const float Wpx = 368, floor_y = 448 - 150; /* above music buttons + catcher */
