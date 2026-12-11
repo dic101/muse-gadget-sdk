@@ -41,6 +41,8 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -4068,13 +4070,37 @@ typedef struct { lv_obj_t *obj; float x, y, vx, vy, r; } sp1_ball_t;
 static sp1_ball_t s_balls[SP1_BALLS];
 static bool s_balls_built;
 
+/* Direct intent to the Mini MA proxy (token stays server-side on the
+ * Mini; no secret on device). Proxy defaults to White Echo Show 5. */
+static void sp1_music_task(void *arg)
+{
+    const char *action = arg;
+    char url[96];
+    snprintf(url, sizeof(url), "http://10.0.0.61:3340/intent/%s", action);
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .timeout_ms = 5000,
+        .method = HTTP_METHOD_GET,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (c) {
+        esp_err_t err = esp_http_client_perform(c);
+        ESP_LOGI("sp1-music", "%s -> %s status=%d", action,
+                 esp_err_to_name(err), esp_http_client_get_status_code(c));
+        esp_http_client_cleanup(c);
+    } else {
+        ESP_LOGW("sp1-music", "%s: http init failed", action);
+    }
+    vTaskDelete(NULL);
+}
+
 static void sp1_music_cb(lv_event_t *e)
 {
-    const char *cmd = lv_event_get_user_data(e);
-    char *msg = malloc(96);
-    if (!msg) return;
-    snprintf(msg, 96, "[SP1 music] %s", cmd);
-    muse_hatch_text_turn(msg); /* takes ownership; Matty drives HA/MA */
+    const char *action = lv_event_get_user_data(e);
+    BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
+        sp1_music_task, "sp1_music", 6144, (void *)action, 3, NULL, 0,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ok != pdPASS) ESP_LOGW("sp1-music", "%s: task create failed", action);
 }
 
 static void sp1_games_build(void)
@@ -4103,10 +4129,7 @@ static void sp1_games_build(void)
         s_balls[i].obj = o;
     }
     const char *labels[4] = {"Play", "Pause", "Next", "Mute"};
-    const char *cmds[4] = {"play music via Music Assistant",
-                           "pause Music Assistant",
-                           "next track via Music Assistant",
-                           "mute all Music Assistant players"};
+    const char *cmds[4] = {"play_pause", "pause", "next", "toggle_mute"};
     for (int i = 0; i < 4; i++) {
         lv_obj_t *btn = lv_button_create(s_games);
         lv_obj_set_size(btn, 76, 44);

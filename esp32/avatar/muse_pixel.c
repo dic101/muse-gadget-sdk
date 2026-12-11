@@ -460,8 +460,8 @@ static void draw_rings(float cx, float cy, float t, float level, float speed)
 {
     for (int k = 0; k < 2; k++) {
         float ph = fracf(t * speed + k * 0.5f);
-        float r = 20 + ph * 11;
-        float fade = (1 - ph) * (0.35f + level);
+        float r = 15 + ph * 8;
+        float fade = (1 - ph) * (0.18f + level * 0.5f);
         int n = (int)(r * 2.2f);
 #if MUSE_PIXEL_RING_CACHE
         ring_angles_t *angles = n > 0 && n <= RING_N_MAX ? &s_ring_angles[k] : NULL;
@@ -1125,21 +1125,21 @@ void muse_pixel_render(const muse_pose_t *p)
      * instead of hazing over it (Dave, 2026-12-10). */
     bool voice = mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_THINKING ||
                  mode == MUSE_MODE_SPEAKING;
-    float vscale = voice ? 0.86f : 1.0f;
+    float vscale = voice ? 0.78f : 1.0f;
     avatar_t j;
     j.a = (16.0f * (1 + breathe) * (2.0f - squash) + level * 0.8f) * vscale;
     j.b = 23.0f * (1 - breathe) * squash * vscale;
     j.cx = 32.0f + lean;
     j.cy = 56.5f - j.b + bob * 0.5f - hop;   /* feet stay near the ground */
     j.fa = j.a * 0.66f;
-    j.fb = 7.4f * squash;
+    j.fb = 7.4f * squash * vscale;
     j.fx = j.cx + lean * 0.3f;
     j.fy = j.cy - j.b * 0.30f + bob * 0.3f;
     if (mode == MUSE_MODE_SPEAKING) j.fy += speech.nod * .8f;
 
     /* ---- background layers ---- */
-    float aura_r = (voice ? 23.0f : 26.0f) + level * 3.0f + sinf(t * 1.5f) * 1.0f;
-    float aura_s = ((voice ? 0.35f : 0.5f) * boot + level * 0.25f) * fade;
+    float aura_r = (voice ? 18.0f : 26.0f) + level * 3.0f + sinf(t * 1.5f) * 1.0f;
+    float aura_s = ((voice ? 0.15f : 0.5f) * boot + level * 0.25f) * fade;
     draw_aura(j.cx, j.cy - 3, aura_r, aura_s);
     if (mode == MUSE_MODE_LISTENING) {
         draw_rings(j.cx, j.fy + 2, t, level, 0.9f);
