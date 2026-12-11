@@ -4098,11 +4098,33 @@ static void sp1_music_task(void *arg)
     vTaskDeleteWithCaps(NULL);
 }
 
+static lv_obj_t *s_music_status;
+static lv_point_t s_music_press_pt;
+
+/* Real-finger taps were dying as LV_EVENT_CLICKED: the global swipe
+ * guard stops CLICKED after 12 px of drift, and a finger on a small
+ * button drifts more than that (synthetic stationary taps worked).
+ * Fire on RELEASED instead (not swipe-guarded), with our own generous
+ * 48 px drift tolerance, and show feedback on the games page itself
+ * (the caption lives on the face tile, invisible here). */
 static void sp1_music_cb(lv_event_t *e)
 {
     const char *action = lv_event_get_user_data(e);
-    ESP_LOGI("sp1-music", "click %s", action);
+    lv_point_t pt = {0, 0};
+    if (s_indev) lv_indev_get_point(s_indev, &pt);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        s_music_press_pt = pt;
+        ESP_LOGI("sp1-music", "press %s at %d,%d", action, (int)pt.x, (int)pt.y);
+        return;
+    }
+    int dx = pt.x - s_music_press_pt.x, dy = pt.y - s_music_press_pt.y;
+    if (dx > 48 || dx < -48 || dy > 48 || dy < -48) {
+        ESP_LOGI("sp1-music", "%s ignored: drift %d,%d", action, dx, dy);
+        return;
+    }
+    ESP_LOGI("sp1-music", "click %s at %d,%d", action, (int)pt.x, (int)pt.y);
     muse_state_set_caption("Music: %s", action);
+    if (s_music_status) lv_label_set_text_fmt(s_music_status, "Music: %s", action);
     BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
         sp1_music_task, "sp1_music", 8192, (void *)action, 3, NULL, 0,
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -4134,16 +4156,26 @@ static void sp1_games_build(void)
         lv_obj_set_pos(o, (int)(s_balls[i].x - r), (int)(s_balls[i].y - r));
         s_balls[i].obj = o;
     }
+    lv_obj_remove_flag(s_games, LV_OBJ_FLAG_SCROLLABLE);
+    s_music_status = lv_label_create(s_games);
+    lv_label_set_text(s_music_status, "Music: ready");
+    lv_obj_set_style_text_color(s_music_status, lv_color_white(), 0);
+    lv_obj_remove_flag(s_music_status, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(s_music_status, LV_ALIGN_BOTTOM_MID, 0, -40);
     const char *labels[4] = {"Play", "Pause", "Next", "Mute"};
     const char *cmds[4] = {"play_pause", "pause", "next", "toggle_mute"};
     for (int i = 0; i < 4; i++) {
         lv_obj_t *btn = lv_button_create(s_games);
-        lv_obj_set_size(btn, 76, 44);
-        lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, -123 + i * 82, -86);
-        lv_obj_add_event_cb(btn, sp1_music_cb, LV_EVENT_CLICKED, (void *)cmds[i]);
+        lv_obj_set_size(btn, 84, 60);
+        lv_obj_set_ext_click_area(btn, 6);
+        lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, -129 + i * 86, -72);
+        lv_obj_add_event_cb(btn, sp1_music_cb, LV_EVENT_PRESSED, (void *)cmds[i]);
+        lv_obj_add_event_cb(btn, sp1_music_cb, LV_EVENT_RELEASED, (void *)cmds[i]);
         lv_obj_t *l = lv_label_create(btn);
         lv_label_set_text(l, labels[i]);
+        lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_center(l);
+        lv_obj_move_foreground(btn);
     }
 }
 

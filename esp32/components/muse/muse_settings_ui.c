@@ -115,7 +115,11 @@
  */
 #define LIST_W_REF 330
 #define LIST_TOP_REF 84
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+#define ROW_H_REF 78  /* SP1: bigger settings hit boxes, more scroll is fine (Dave) */
+#else
 #define ROW_H_REF 58
+#endif
 #define MAX_APS 12
 
 static int s_list_w = LIST_W_REF, s_list_top = LIST_TOP_REF, s_row_h = ROW_H_REF, s_radius = 18, s_gap = 10;
@@ -560,6 +564,7 @@ static lv_obj_t *card(lv_obj_t *list, bool clickable)
     lv_obj_t *c = clickable ? lv_button_create(list) : lv_obj_create(list);
     lv_obj_remove_style_all(c);
     lv_obj_set_size(c, lv_pct(100), s_row_h);
+    if (clickable) lv_obj_set_ext_click_area(c, 4);
     lv_obj_set_style_radius(c, s_radius, 0);
     lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
     muse_theme_set_style_bg_color(c, lv_color_hex(COLOR_CARD), 0);
