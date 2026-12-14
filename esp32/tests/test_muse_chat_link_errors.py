@@ -46,6 +46,7 @@ class ChatLinkErrors(unittest.TestCase):
 #include "cJSON.h"
 #include "muse_chat.h"
 #include "muse_chat_priv.h"
+#include "muse_text.h"
 #define ESP_LOGW(tag,...) ((void)(tag))
 #define ESP_LOGI(tag,...) ((void)(tag))
 #define portMAX_DELAY 0
@@ -369,6 +370,102 @@ static void text_modality(void) {
     assert(muse_note_head(body,sizeof(body),"")==0 && muse_note_head(body,sizeof(body),NULL)==0);
     assert(muse_note_head(body,sizeof(body),"\"\\\n")==0);
 }
+static void widget_references(void) {
+    /* 1. Mixed text and complete widget reference (synthetic id): keeps surrounding text, no "[[". */
+    begin(); release(); note_ack();
+    final("w1","note","Here is your summary. [[hatch_widget:widget-00000000-0000-4000-8000-000000000000]]");
+    assert_replied("Here is your summary.");
+    char text[128];
+    assert(muse_hatch_turn_event(text,sizeof(text))==MUSE_HATCH_EV_SENT);
+    assert(muse_hatch_turn_event(text,sizeof(text))==MUSE_HATCH_EV_REPLY);
+    assert(!strcmp(text,"Here is your summary.") && !strstr(text,"[["));
+    now+=20000000; pump(); assert(s_turn.phase==T_IDLE);
+
+    /* 2. Unclosed marker and follow-up row with "]]": truncates cleanly, never swallows the next row. */
+    begin(); release(); note_ack();
+    final("w2a","note","Keep this. [[hatch_widget:clipped-id");
+    assert_replied("Keep this.");
+    final("w2b","note","And this]] stays.");
+    assert_replied("Keep this. And this]] stays.");
+    now+=20000000; pump(); assert(s_turn.phase==T_IDLE);
+
+    /* 3. Row clipped at TEXT_MAX=1024 (1,023 B decoded-text cap): post-opening clip, mid-opening clip,
+     * and delta-append mid-opening clip all truncate cleanly with no partial opener leaked. */
+    begin(); release(); note_ack();
+    char clipped[1200];
+    memset(clipped,'a',1000);
+    strcpy(clipped+1000," [[hatch_widget:widget-00000000-0000-4000-8000-000000000000]]");
+    final("w3a","note",clipped);
+    pump(); assert(s_turn.phase==T_REPLY && s_turn.replied && strlen(s_turn.text)==1000 && !strstr(s_turn.text,"["));
+    now+=100000000; pump(); assert(s_turn.phase==T_IDLE);
+
+    begin(); release(); note_ack();
+    memset(clipped,'b',1018);
+    strcpy(clipped+1018," [[hatch_widget:widget-00000000-0000-4000-8000-000000000000]]");
+    final("w3b","note",clipped);
+    pump(); assert(s_turn.phase==T_REPLY && s_turn.replied && strlen(s_turn.text)==1018 && !strchr(s_turn.text,'['));
+    now+=100000000; pump(); assert(s_turn.phase==T_IDLE);
+
+    begin(); release(); note_ack();
+    char head_chunk[1020];
+    memset(head_chunk,'c',1017); head_chunk[1017]=0;
+    delta("text_append","w3c","note",head_chunk);
+    delta("text_append","w3c","note"," [[hatch_widget:w]]");
+    delta("message_done","w3c","note","");
+    pump(); assert(s_turn.phase==T_REPLY && s_turn.replied && strlen(s_turn.text)==1017 && !strchr(s_turn.text,'['));
+    now+=100000000; pump(); assert(s_turn.phase==T_IDLE);
+
+    /* 4. Separators, glued marker reconstitution, clipped partial openers, and unrelated brackets. */
+    struct { const char *in, *want; bool clipped, changed; } cases[] = {
+        { "one [[hatch_widget:w]]two", "one two", false, true },
+        { "one[[hatch_widget:w]] two", "one two", false, true },
+        { "Options:\n[[hatch_widget:x]] Pick one", "Options:\nPick one", false, true },
+        { "Line 1\n\n[[hatch_widget:x]]\nLine 2", "Line 1\nLine 2", false, true },
+        { "[[hatch_widget:w1]]   hello", "hello", false, true },
+        { "a [[hatch_widget:w1]] [[hatch_widget:w2]] b", "a b", false, true },
+        { "a[[hatch_widget:w]]b", "ab", false, true },
+        { "Just [[not a widget]] here", "Just [[not a widget]] here", false, false },
+        { "Literal trailing [", "Literal trailing [", false, false },
+        { "Clipped trailing [[hatch_wid", "Clipped trailing", true, true },
+        { "Clipped one bracket [", "Clipped one bracket", true, true },
+        { "[[hatch_[[hatch_widget:a]]widget:b]]", "", false, true },
+        { "hello [[hatch_[[hatch_widget:a]]widget:b]]", "hello", false, true },
+        { "hello [[hatch_[[hatch_widget:a]]widget:b", "hello", false, true },
+        { "[[hatch_[[hatch_[[hatch_widget:a]]widget:b]]widget:c]]", "", false, true },
+        { "ok [[hatch_[[hatch_widget:a]]wid", "ok", true, true },
+        { "ok [[hatch_widget:[[hatch_widget:[[hatch_widget:", "ok", false, true },
+    };
+    for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
+        char buf[128];
+        strcpy(buf, cases[i].in);
+        assert(muse_text_strip_widgets(buf, cases[i].clipped) == cases[i].changed);
+        assert(!strcmp(buf, cases[i].want));
+    }
+
+    /* 5. A widget-only row does not start t_show early; a follow-up text row within SETTLE_US
+     * starts at byte 0 so its opening pages are not skipped. */
+    begin(); release(); note_ack();
+    final("w5a","note","[[hatch_widget:w-first]]");
+    pump(); assert(s_turn.phase==T_REPLY && s_turn.replied && !s_turn.text[0] && s_turn.t_show==0);
+    now+=2500000; /* 2.5 s < SETTLE_US */
+    final("w5b","note","Opening words of the follow-up answer");
+    pump();
+    assert(s_turn.t_show==now && read_at(now)==0);
+    assert(!strcmp(s_turn.text,"Opening words of the follow-up answer"));
+    assert(muse_hatch_turn_event(text,sizeof(text))==MUSE_HATCH_EV_SENT);
+    assert(muse_hatch_turn_event(text,sizeof(text))==MUSE_HATCH_EV_REPLY);
+    assert(!strcmp(text,"Opening words of the follow-up answer"));
+    now+=20000000; pump(); assert(s_turn.phase==T_IDLE);
+
+    /* 6. A widget-only reply with no follow-up settles silently after SETTLE_US so waiting ends. */
+    begin(); release(); note_ack();
+    final("w6","note","[[hatch_widget:w-only]]");
+    pump(); assert(s_turn.phase==T_REPLY && s_turn.replied && !s_turn.text[0]);
+    now+=SETTLE_US+1; pump();
+    assert(s_turn.phase==T_IDLE && !s_turn.error[0] && !s_turn.text[0]);
+    assert(muse_hatch_turn_event(text,sizeof(text))==MUSE_HATCH_EV_SENT);
+    assert(muse_hatch_turn_event(text,sizeof(text))==MUSE_HATCH_EV_DONE);
+}
 int main(int argc,char **argv) {
     assert(argc==2); muse_hatch_start();
     switch(atoi(argv[1])) {
@@ -383,6 +480,7 @@ int main(int argc,char **argv) {
     case 8: rejected_deltas(); break;
     case 9: rejected_before_ack(); break;
     case 10: bounded_rejections(); break;
+    case 11: widget_references(); break;
     default: return 2;
     }
     muse_hatch_turn_cancel();
@@ -396,7 +494,8 @@ int main(int argc,char **argv) {
         compiled = subprocess.run([
             os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror',
             '-I', str(cjson), '-I', str(ROOT / 'tests'), '-I', str(ROOT / 'components/muse'),
-            str(c), *cjson_source(cjson), '-o', str(cls.binary)
+            '-include', str(ROOT / 'tests/host_compat.h'),
+            str(c), str(ROOT / 'components/muse/muse_text.c'), *cjson_source(cjson), '-o', str(cls.binary)
         ], capture_output=True, text=True)
         if compiled.returncode:
             raise RuntimeError(compiled.stderr)
@@ -441,3 +540,6 @@ int main(int argc,char **argv) {
 
     def test_rejection_capacity_preserves_correlation_and_resets(self):
         self.run_case(10)
+
+    def test_widget_references_are_stripped_from_reply_captions(self):
+        self.run_case(11)

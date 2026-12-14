@@ -1250,8 +1250,11 @@ static bool hatch_reply(bool *delivered, const char *opening)
         return false;
     }
     if (!played) {
-        /* No speech (TTS unavailable): leave the reply text up for a moment. */
-        vTaskDelay(pdMS_TO_TICKS(2500));
+        /* No speech (TTS unavailable): leave a text-only reply up for a moment;
+         * a silent completion with no reply text clears the waiting state at once. */
+        if (replied) {
+            vTaskDelay(pdMS_TO_TICKS(2500));
+        }
     } else {
         /* Keep the final caption and full ring visible long enough to register.
          * A new press still interrupts immediately and starts the next note. */

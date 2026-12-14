@@ -24,6 +24,7 @@
  */
 #include "muse_chat.h"
 #include "muse_chat_priv.h"
+#include "muse_text.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -78,6 +79,7 @@ typedef struct {
 typedef struct {
     char type[16];
     bool ready;         /* display_text_ready */
+    bool clipped;       /* text was clipped at TEXT_MAX - 1 */
     uint64_t seq;
     char event[24];
     char msg[80];
@@ -161,7 +163,7 @@ static int hex4(const char *p)
 }
 
 /* Reads the string at s->p into out (may be NULL), cut to fit on a character boundary. */
-static bool read_string(scan_t *s, char *out, size_t cap)
+static bool read_string(scan_t *s, char *out, size_t cap, bool *was_clipped)
 {
     if (s->p >= s->end || *s->p != '"') {
         return false;
@@ -233,6 +235,9 @@ static bool read_string(scan_t *s, char *out, size_t cap)
         }
         out[n] = '\0';
     }
+    if (was_clipped && clipped) {
+        *was_clipped = true;
+    }
     if (s->p >= s->end) {
         return false;
     }
@@ -248,7 +253,7 @@ static bool skip_value(scan_t *s)
     while (s->p < s->end) {
         char c = *s->p;
         if (c == '"') {
-            if (!read_string(s, NULL, 0)) {
+            if (!read_string(s, NULL, 0, NULL)) {
                 return false;
             }
         } else if (c == '{' || c == '[') {
@@ -276,7 +281,7 @@ static bool skip_value(scan_t *s)
 static bool read_field(scan_t *s, char *out, size_t cap)
 {
     skip_ws(s);
-    return s->p < s->end && *s->p == '"' ? read_string(s, out, cap) : skip_value(s);
+    return s->p < s->end && *s->p == '"' ? read_string(s, out, cap, NULL) : skip_value(s);
 }
 
 static bool parse_row(scan_t *s, row_t *r, scan_t *payload)
@@ -292,7 +297,7 @@ static bool parse_row(scan_t *s, row_t *r, scan_t *payload)
     do {
         char key[24];
         skip_ws(s);
-        if (!read_string(s, key, sizeof(key)) || !expect(s, ':')) {
+        if (!read_string(s, key, sizeof(key), NULL) || !expect(s, ':')) {
             return false;
         }
         skip_ws(s);
@@ -321,8 +326,13 @@ static bool parse_row(scan_t *s, row_t *r, scan_t *payload)
             have_parent |= string && !strcmp(key, "reply_to_message_id");
         } else if (!strcmp(key, "display_text") || !strcmp(key, "content") || !strcmp(key, "text")) {
             unsigned rank = !strcmp(key, "display_text") ? 3 : !strcmp(key, "content") ? 2 : 1;
-            ok = string && rank >= text_rank ? read_field(s, r->text, sizeof(r->text)) : skip_value(s);
-            if (string && rank > text_rank) text_rank = rank;
+            if (string && rank >= text_rank) {
+                r->clipped = false;
+                ok = read_string(s, r->text, sizeof(r->text), &r->clipped);
+                if (rank > text_rank) text_rank = rank;
+            } else {
+                ok = skip_value(s);
+            }
         } else {
             ok = skip_value(s);
         }
@@ -361,16 +371,20 @@ static bool related(const row_t *row)
     return false;
 }
 
-/* Append whole UTF-8 characters even when the caption is already nearly full. */
-static void text_append(char *out, size_t cap, const char *text)
+/* Append whole UTF-8 characters even when the caption is already nearly full.
+ * Returns true if text was clipped to fit cap. */
+static bool text_append(char *out, size_t cap, const char *text)
 {
     size_t used = strlen(out), n = strlen(text);
+    bool clipped = false;
     if (n >= cap - used) {
+        clipped = true;
         n = cap - used - 1;
         while (n && ((unsigned char)text[n] & 0xc0) == 0x80) n--;
     }
     memcpy(out + used, text, n);
     out[used + n] = 0;
+    return clipped;
 }
 
 /* Called with the receive lock held; never waits on the voice task. */
@@ -392,13 +406,18 @@ static void subscription_event(void)
         }
         if (s_row.reply_to[0]) strlcpy(s_delta.reply_to, s_row.reply_to, sizeof(s_delta.reply_to));
         if (append) {
-            text_append(s_delta.text, sizeof(s_delta.text), s_row.text);
+            if (text_append(s_delta.text, sizeof(s_delta.text), s_row.text) || s_row.clipped) {
+                s_delta.clipped = true;
+            }
         }
         return;
     }
     if (!done && !s_row.ready) return;
     if (!strcmp(s_row.msg, s_delta.msg)) {
-        if (!s_row.text[0]) strlcpy(s_row.text, s_delta.text, sizeof(s_row.text));
+        if (!s_row.text[0]) {
+            strlcpy(s_row.text, s_delta.text, sizeof(s_row.text));
+            s_row.clipped = s_delta.clipped;
+        }
         if (!s_row.reply_to[0]) strlcpy(s_row.reply_to, s_delta.reply_to, sizeof(s_row.reply_to));
     }
     if (!related(&s_row) || !s_row.text[0]) return;
@@ -669,15 +688,18 @@ static void on_row(row_t *r)
             s_turn.seen_count = 1;
         }
         strlcpy(s_turn.seen[s_turn.seen_count++], r->msg, sizeof(s_turn.seen[0]));
-        if (s_turn.text[0]) text_append(s_turn.text, sizeof(s_turn.text), " ");
-        text_append(s_turn.text, sizeof(s_turn.text), r->text);
+        muse_text_strip_widgets(r->text, r->clipped);
+        if (r->text[0]) {
+            if (!s_turn.text[0]) {
+                s_turn.t_show = esp_timer_get_time();
+            }
+            if (s_turn.text[0]) text_append(s_turn.text, sizeof(s_turn.text), " ");
+            text_append(s_turn.text, sizeof(s_turn.text), r->text);
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
-        muse_review_store(s_turn.review, r->text);
+            muse_review_store(s_turn.review, r->text);
 #endif
-        ESP_LOGI(TAG, "reply after %.2fs: %.80s", (esp_timer_get_time() - s_turn.t_end) / 1e6, r->text);
-        if (!s_turn.replied) {
-            s_turn.t_show = esp_timer_get_time();
         }
+        ESP_LOGI(TAG, "reply after %.2fs: %.80s", (esp_timer_get_time() - s_turn.t_end) / 1e6, r->text);
         s_turn.replied = true;
         s_turn.t_reply = esp_timer_get_time();
     }
@@ -707,6 +729,7 @@ static size_t read_at(int64_t now)
 static bool scroll(int64_t now)
 {
     size_t len = strlen(s_turn.text);
+    if (!len) return true;
     size_t at = read_at(now);
     char line[EV_TEXT];
     if (muse_hatch_caption_at(s_turn.text, at < len ? at : len - 1, line, sizeof(line))

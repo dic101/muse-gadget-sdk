@@ -52,7 +52,7 @@ class ReplyAudioGap(unittest.TestCase):
 static atomic_bool s_reply_waiting;
 static bool s_fail_caption, s_fail_away;
 static bool muse_voice_reply_waiting(void) { return atomic_load(&s_reply_waiting); }
-static int step, scenario, captions, silence_writes;
+static int step, scenario, captions, silence_writes, silent_ev;
 static int64_t now;
 static float progress;
 static muse_mode_t mode;
@@ -75,12 +75,26 @@ static bool got_event(int event) {
 void muse_hatch_turn_cancel(void) {}
 muse_hatch_ev_t muse_hatch_turn_event(char *text,size_t cap) {
     (void)cap; text[0]=0;
+    if (scenario==3) {
+        /* Silent widget-only turn: EV_SENT then EV_DONE, no EV_REPLY, no audio. */
+        if (silent_ev==0) { silent_ev++; return MUSE_HATCH_EV_SENT; }
+        if (silent_ev==1) { silent_ev++; return MUSE_HATCH_EV_DONE; }
+        return MUSE_HATCH_EV_NONE;
+    }
+    if (scenario==4) {
+        /* Text-only reply with no TTS audio: EV_SENT, EV_REPLY, then EV_DONE. */
+        if (silent_ev==0) { silent_ev++; return MUSE_HATCH_EV_SENT; }
+        if (silent_ev==1) { silent_ev++; snprintf(text,cap,"reply"); return MUSE_HATCH_EV_REPLY; }
+        if (silent_ev==2) { silent_ev++; return MUSE_HATCH_EV_DONE; }
+        return MUSE_HATCH_EV_NONE;
+    }
     if (step==3 && scenario==2) return MUSE_HATCH_EV_ERROR;
     if (step==5) { step++; return MUSE_HATCH_EV_DONE; }
     return MUSE_HATCH_EV_NONE;
 }
 size_t muse_hatch_turn_read(int16_t *buf,size_t frames,int wait_ms) {
     (void)wait_ms;
+    if (scenario>=3) return 0;
     assert(step<7);
     if (step==1) {
         assert(mode==MUSE_MODE_SPEAKING && !atomic_load(&s_reply_waiting));
@@ -134,6 +148,16 @@ int main(void) {
         if (scenario==0) assert(delivered && progress==1);
         else assert(progress==0);
     }
+    /* Silent EV_DONE (no EV_REPLY, no audio) clears the waiting state without the 2.5 s text hold. */
+    scenario=3; step=0; silent_ev=0; now=1000000; progress=0; captions=0; silence_writes=0;
+    bool delivered=false;
+    assert(!hatch_reply(&delivered,"SENDING VOICE NOTE"));
+    assert(delivered && !atomic_load(&s_reply_waiting) && now==1000000);
+    /* Text-only EV_REPLY + EV_DONE (no audio) still keeps the 2.5 s caption hold. */
+    scenario=4; step=0; silent_ev=0; now=1000000; progress=0; captions=0; silence_writes=0;
+    delivered=false;
+    assert(!hatch_reply(&delivered,"SENDING VOICE NOTE"));
+    assert(delivered && !atomic_load(&s_reply_waiting) && now==1000000 + 2500000);
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
