@@ -36,13 +36,6 @@ static const char *TAG = "sp1-id";
 #define BLOB_VERSION 1u
 #define RESP_MAX 4096
 
-/* Trampoline climb (the phone's course, Atlanta Skyline): one jump = one
- * floor, 399 jumps completes it. A finished P1 session sets the athlete's
- * PB on the Mini (Mini derives PB from courseID + finished + time). */
-#define SP1_COURSE_ID "atlanta-skyline"
-#define SP1_COURSE_NAME "Atlanta Skyline"
-#define SP1_COURSE_JUMPS 399u
-
 #define CMD_REFRESH 1u
 #define CMD_FLUSH 2u
 #define CMD_VERIFY 3u

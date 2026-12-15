@@ -27,6 +27,13 @@
 
 #define SP1_IDENTITY_MINI_URL_DEFAULT "http://10.0.0.61:3335"
 
+/* Trampoline climb (the phone's course, Atlanta Skyline): one jump = one
+ * floor, 399 jumps completes it. A finished P1 session sets the athlete's
+ * PB on the Mini (Mini derives PB from courseID + finished + time). */
+#define SP1_COURSE_ID "atlanta-skyline"
+#define SP1_COURSE_NAME "Atlanta Skyline"
+#define SP1_COURSE_JUMPS 399u
+
 typedef struct {
     char id[40];
     char name[40];

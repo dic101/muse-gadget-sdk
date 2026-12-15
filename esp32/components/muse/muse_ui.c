@@ -4214,7 +4214,10 @@ static void sp1_tramp_open_cb(lv_event_t *e)
     sp1_trampoline_open_picker();
 }
 
-static lv_obj_t *sp1_title_card(lv_obj_t *parent, const char *title, const char *sub)
+extern const lv_image_dsc_t chowgym_icon;   /* boards/chowgym_icon.c */
+
+static lv_obj_t *sp1_title_card(lv_obj_t *parent, const char *title, const char *sub,
+                                const lv_image_dsc_t *icon)
 {
     lv_obj_t *card = lv_obj_create(parent);
     lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -4226,18 +4229,26 @@ static lv_obj_t *sp1_title_card(lv_obj_t *parent, const char *title, const char 
     lv_obj_set_style_border_width(card, 2, 0);
     lv_obj_set_style_radius(card, 20, 0);
     lv_obj_set_style_pad_all(card, 0, 0);
+    int text_x = 18;
+    if (icon) {
+        lv_obj_t *img = lv_image_create(card);
+        lv_image_set_src(img, icon);
+        lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_align(img, LV_ALIGN_LEFT_MID, 12, 0);
+        text_x = 84;
+    }
     lv_obj_t *t = lv_label_create(card);
     lv_label_set_text(t, title);
     lv_obj_set_style_text_font(t, &lv_font_montserrat_28, 0);
     lv_obj_set_style_text_color(t, lv_color_hex(0x8ecae6), 0);
     lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 18, 4);
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, text_x, 4);
     lv_obj_t *l = lv_label_create(card);
     lv_label_set_text(l, sub);
     lv_obj_set_style_text_font(l, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(0x8aa0b4), 0);
     lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(l, LV_ALIGN_BOTTOM_LEFT, 18, -6);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_LEFT, text_x, -6);
     return card;
 }
 
@@ -4245,9 +4256,10 @@ static void sp1_tramp_build(void)
 {
     if (!s_tramp) return;
     lv_obj_remove_flag(s_tramp, LV_OBJ_FLAG_SCROLLABLE);
-    sp1_title_card(s_tramp, "ChowGym", "Trampoline");
+    sp1_title_card(s_tramp, "ChowGym", "Trampoline - Atlanta Skyline", &chowgym_icon);
 
     lv_obj_t *open = lv_button_create(s_tramp);
+    lv_obj_add_flag(open, LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_set_size(open, LV_PCT(92), 240);
     lv_obj_set_ext_click_area(open, 6);
     lv_obj_set_style_bg_color(open, lv_color_hex(0x1a1530), 0);

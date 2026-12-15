@@ -1,66 +1,63 @@
-# HANDOFF.md — SP1 #104 athlete select + UI conventions
+# HANDOFF.md — SP1 #112 blemish fixes (ChowGym flow)
 
-- Date: 2026-12-15
-- Driver / seat: Dave (driver, gate) / Buffy (Freebuff build seat)
-- Goal: ChowGym #104 — P1/SP1 trampoline athlete select, PIN, guest, Mini PB + offline sync;
-  then rework P1 touch navigation/picker to standard conventions and reflash.
-- Base: `sp1-counting` @ `e2faef31076b`; branch `dic101/identity-slice-4-p1-athlete-select`.
+- Date: 2026-12-15 (evening EST)
+- Driver / seat: Dave (driver, device gate) / Buffy (Freebuff build seat)
+- Goal: ChowGym #112 — fix blemishes Dave found on the P1 ChowGym flow after `592a2f69`/`417e347c`.
+- Base: `417e347c` on branch `dic101/identity-slice-4-p1-athlete-select` from `sp1-counting`.
 
 ## What changed
-- `esp32/components/muse/boards/sp1_identity.{c,h}` (new): Mini athlete cache (NVS),
-  4-digit PIN verify worker, guest profile, NVS offline session queue with UUID and
-  idempotent POST `/api/sessions`, NVS `sp1/*` persistence, PSRAM caches.
-- `esp32/components/muse/boards/sp1_gesture.{h}`: added horizontal swipes
-  (`SWIPE_LEFT`/`SWIPE_RIGHT`); removed idle strip constant.
-- `esp32/components/muse/boards/sp1_trampoline.{c,h}`:
-  - Removed idle bottom-strip + hidden swipe-up hotkey and overlay tap/swipe gestures.
-  - Picker: swipe left/right changes athlete card, tap chooses, `Cancel` button or swipe
-    down closes; hint line updated (`swipe left/right: change / tap: choose - swipe down: cancel`).
-  - After login (no-PIN / Guest / PIN OK): **Start screen** with athlete name, Start,
-    Change athlete, swipe down closes.
-  - Workout overlay: visible **Pause/Resume** and **Stop** buttons (48 px drift tolerance).
-  - Public `sp1_trampoline_open_picker()` for the ChowGym card.
-  - PIN keypad, enqueue/sync, `trampoline.status`, remembered selection unchanged.
-- `esp32/components/muse/muse_ui.c`: added **ChowGym card** tile in the home pager
-  (games col0, ChowGym col1, face col2, Settings col3; 4 page dots); `sp1_title_card()`,
-  `sp1_tramp_build()`, tap opens picker; page name `chowgym`/`games`.
-- Docs: this `CONTEXT.md` + `HANDOFF.md`; puck-lab docs and ChowGym docs updated;
-  puck-lab #17 filed for title cards on Settings/Snowballs + pager dots throughout.
+- `boards/sp1_trampoline.c`:
+  - **Buttons:** added `LV_OBJ_FLAG_PRESS_LOCK` to all P1 buttons (workout Pause/Stop,
+    Start, Change athlete, picker Cancel, PIN keys) and raised the tap drift tolerance to
+    80 px (`BTN_DRIFT_PX`; PIN keys keep 48 px so a swipe does not type a digit). Root cause
+    of the dead Pause/Stop and outer PIN keys: LVGL re-hits the object under a moving finger
+    and sends the button `PRESS_LOST`, so the release never committed. Logs ignored drift.
+  - **Workout overlay:** `gesture_attach(s_overlay)` + overlay press lock: swipe down stops,
+    swipe up or tap toggles pause/resume; moved overlay to foreground only when it was hidden
+    (no reorder every 250 ms).
+  - **PIN page:** `gesture_attach(s_pin)` — swipe down cancels to the picker (same as Cancel);
+    hint "swipe down: back"; `pin_cancel_lvgl()` shared.
+  - **Centering:** `s_count_lbl`, `s_picker_name` and `s_start_athlete` now use a centered
+    transform pivot (`lv_pct(50)`) and fixed-width centered text labels. LVGL's default
+    pivot is top-left, which made scaled names look off-center.
+  - **Picker:** wraps at both ends (`last -> first`, `first -> last`); slide/fade animation
+    (`picker_name_animate`, 150 ms ease-out, +/-54 px) on swipe; workout line
+    "Workout: Atlanta Skyline - 399 jumps"; picker parent press-locked.
+  - **Start screen:** course lines "Course: Atlanta Skyline" and "399 jumps to finish -
+    free jump"; "Ready to jump?" and athlete label re-laid out; centered athlete name.
+  - **Workout overlay:** course line "Course: Atlanta Skyline - 399 jumps".
+- `boards/sp1_identity.h` / `.c`: moved `SP1_COURSE_ID/NAME/JUMPS` defines to the header so
+  the UI can show the course.
+- `boards/chowgym_icon.c` (new): 60x60 ARGB8888 LVGL image generated from ChowGym's
+  `AppIcon.png` (light app icon: orange circle + white check on cream).
+- `muse_ui.c`: `sp1_title_card()` takes an optional icon; ChowGym card shows the icon and
+  sub "Trampoline - Atlanta Skyline"; ChowGym open card press-locked.
+- `CMakeLists.txt`: add `boards/chowgym_icon.c` to the waveshare-s3-18 sources.
+- Docs: this `CONTEXT.md` + `HANDOFF.md`; puck-lab and ChowGym docs updated.
 
 ## Verified
-- Build (both rounds): ESP-IDF v6, esp32s3, board waveshare-s3-18 -> exit 0; latest
-  `muse-gadget.bin` size 0x261000, sha256
-  `6c47d846191852c22b7b6ac5858033a1fb9dd137cb7daa3e352875749e9c8cdd`.
-  Only pre-existing LVGL deprecation warnings in changed files; no new warnings.
-- Host test `sp1_count.c + sp1_count_test.c` (`cc -std=c11 -Wall -Wextra`): ALL PASS
-  including swipe left/right classifier cases.
-- Flashed to P1 `/dev/cu.usbmodem1101` (esptool write-flash, hash verified, exit 0).
-  Boot log: `sp1-id: ready`, `sp1-id: worker ready` (internal free 195759), 5 cached
-  athletes, new `sp1: workout service ready` line with the new flow; UI up 368x448;
-  heartbeat int=19K/12K psram=3430K; no panic/reset.
-- Live Mini contract checks earlier: athletes list, wrong PIN -> HTTP 403; in-memory
-  registry contract test (PB, duplicate UUID no-op, DNF no PB, Guest) passed.
-- Device gate so far (before UI rework, flashed 90ab137d): wrong PIN for Dean rejected on
-  screen, no session; right PIN started; Mini received P1 session
-  `f9f1be6f-e898-4f70-8016-e960e5c003e5` (Dean, 11 jumps, 11.965 s, `atlanta-skyline`,
-  `dnf`, no PB by design).
+- Firmware build green (ESP-IDF v6, esp32s3, board waveshare-s3-18): exit 0;
+  `muse-gadget.bin` 0x261000 bytes, sha256
+  `d42948f46eb93908692c8682859f1600e996baa4d1615354e6ce325b128d7ccc`.
+- Host test `sp1_count.c + sp1_count_test.c`: `SP1 COUNT TEST: ALL PASS`.
+- Flashed P1 `/dev/cu.usbmodem1101` with esptool write-flash: hash verified, exit 0.
+- Boot log: `sp1-id: ready` (5 cached athletes, 0 pending), `sp1-id: worker ready`
+  (internal free 195743), `sp1: workout service ready`, `UI up: 368x448`, Wi-Fi up and
+  `athletes fetched: 5 — Dave, Dean(pin), Lin(pin), Mandy, Quinn`; no panic/reset.
+  (The `clock set from Mini Date header` line did not repeat because the RTC time from the
+  earlier boot survived this reset; #111 code unchanged.)
+- Not verified from this seat: no touch/UI/device run; Dave's device gate is still needed.
 
 ## Open / next (Dave gates)
-- Device gate on the new UI flow: swipe right to ChowGym card, tap, picker swipe/tap/Cancel/
-  swipe down, PIN wrong/right, Start screen, Start -> Pause/Resume/Stop; Guest; offline
-  flush exactly once after reconnect; 399-jump climb PB under selected athlete on Mini.
-- Blemish ChowGym #111 **fixed** (commit follows this handoff): `sp1_identity.c` captures
-  the Mini HTTP `Date` header and sets the clock with `settimeofday` on the first response
-  after boot; `build_session_json` derives a missing `startedAt` from `endedAt` minus the
-  duration (and uses the clock at flush if a session ended before the clock was set).
-  Build `muse-gadget.bin` sha256 `677e5c276089c6c69f9d68377cb5fa9117f898578e954fc4db4900c95ab39708`;
-  flashed to P1 `/dev/cu.usbmodem1101` (hash verified). Boot log:
-  `sp1-id: clock set from Mini Date header: 1797370560 (Tue, 15 Dec 2026 21:36:00 GMT)`.
-  Note: no SNTP runs on the gadget; clock sync depends on reaching the Mini (same network
-  needed for session sync anyway).
-- Puck-lab #17: matching title cards for Settings/Snowballs + pager dots throughout.
+- Run the P1 device gate on the new build: card icon, picker centering/wrap/animation,
+  Cancel + swipe down on picker and PIN, Start screen course lines, Start -> Pause/Stop
+  buttons and swipe up/down during a workout, Guest, offline flush once after reconnect,
+  399-jump PB under the selected athlete. #104 and #112 stay open until this pass.
+- #111 closed earlier (`417e347c`, `677e5c27...`); next P1 session should show 2026 dates.
+- Puck-lab #17 remains (Settings/Snowballs title cards + page dots throughout).
 
 ## Session stats (this session only)
-- Model: DeepSeek V4.1 Flash Fast (Freebuff); effort level not exposed.
-- Wall clock: 2026-12-15, ended ~16:35 EST; exact start not recorded.
-- Automatic compactions/tokens/cost: not exposed to this seat; not estimated.
+- Model: DeepSeek V4.1 Flash Fast (Freebuff), free tier; effort level not exposed.
+- Wall clock: 2026-12-15, ended ~16:56 EST; exact start not recorded.
+- Automatic compactions: not reported to this seat.
+- Tokens/cost: not exposed to this seat; not estimated. Cost: $0 (free tier).
