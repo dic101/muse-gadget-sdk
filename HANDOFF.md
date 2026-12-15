@@ -3,6 +3,7 @@
 - Date: 2026-12-15
 - Driver / seat: Dave (driver, gate) / Buffy (Freebuff build seat)
 - Goal: ChowGym #104 — P1/SP1 trampoline athlete select, PIN, guest, Mini PB + offline sync.
+- Follow-up (same day, Dave's go): flashed `muse-gadget.bin` to P1 over `/dev/cu.usbmodem1101`.
 - Base: `sp1-counting` @ `e2faef31076b`; branch `dic101/identity-slice-4-p1-athlete-select`.
 
 ## What changed
@@ -28,13 +29,18 @@
 - In-memory ChowGym `registry.mjs` contract test: payload shape creates session + PB under
   athlete (`atlanta-skyline`, 42.5 s), re-POST same UUID returns `created:false` no
   duplicate, DNF creates session with no PB, Guest profile + session accepted.
-- Not verified: no flash, no P1 device pass, no UI/touch/PIN/offline run on hardware.
+- Flash (2026-12-15, Dave's "push to p1"): esptool v5.7.0 write-flash to `/dev/cu.usbmodem1101`
+  (bootloader, partition table, ota_data, app at 0x20000); hash verified, exit 0.
+  Boot log: `sp1-id: ready` (base http://10.0.0.61:3335, guest UUID), `sp1-id: worker ready`
+  (internal free 195871), `athletes fetched: 5 — Dave, Dean(pin), Lin(pin), Mandy, Quinn`;
+  heartbeat after Wi-Fi/WS int=19K/12K psram=3432K; no panic/reset.
+- Not verified: no P1 UI/touch/PIN/offline device pass (Dave's gate).
 
 ## Open / next (Dave gates)
-- Flash and test: picker cycle + Guest; wrong PIN rejects and doesn't start; right PIN starts;
+- Run device gate on flashed P1: picker cycle + Guest; wrong PIN rejects and doesn't start; right PIN starts;
   offline session syncs exactly once after reconnect; 399-jump climb shows PB under the
   selected athlete on Mini (shorter climbs are DNF, no PB by design).
-- Check boot logs for internal RAM/worker task start (`sp1-id`) on first flash.
+- Boot log check done 2026-12-15: `sp1-id` worker started, 5 athletes cached, RAM headroom ok.
 
 ## Session stats (this session only)
 - Model: DeepSeek V4.1 Flash Fast (Freebuff); effort level not exposed to this seat.
