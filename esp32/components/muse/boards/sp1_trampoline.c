@@ -57,10 +57,12 @@ static uint32_t s_gesture_t0_ms;
 
 /* ---- ChowGym flow: picker -> PIN -> start (ChowGym #104, LVGL task only) ----
  * Tap the ChowGym card in the home pager to open the athlete picker.
- * Picker: swipe left/right changes the athlete card, tap chooses it, swipe
- * down or Cancel closes. A PIN athlete opens the 4-digit keypad; a successful
- * login goes to the Start screen. Start begins the workout (tap Pause/Resume
- * or Stop). Swipe down closes the Start screen. The chosen athlete is kept on
+ * Swipe down is always "back": picker -> home (cancels the flow), PIN ->
+ * picker, Start -> picker (same as Change athlete).
+ * Picker: swipe left/right changes the athlete card, tap chooses it.
+ * A PIN athlete opens the 4-digit keypad; a successful login goes to the
+ * Start screen. Start begins the workout (tap Pause/Resume or Stop); on the
+ * workout screen swipe down stops the workout. The chosen athlete is kept on
  * the session and posted to the Mini when it ends. */
 enum { FLOW_NONE = 0, FLOW_PICKER, FLOW_PIN, FLOW_START };
 static volatile int s_flow;
@@ -74,7 +76,6 @@ static int64_t s_started_epoch;
 
 static lv_obj_t *s_picker;
 static lv_obj_t *s_picker_name, *s_picker_meta, *s_picker_hint, *s_picker_workout;
-static lv_obj_t *s_picker_cancel;
 static int s_pick_index;
 static int s_picker_anim_dir;
 
@@ -95,7 +96,7 @@ static lv_obj_t *s_start_athlete;
 static void picker_open_lvgl(void);
 static void picker_step_lvgl(int dir);
 static void picker_confirm_lvgl(void);
-static void picker_cancel_lvgl(void);
+static void picker_back_lvgl(void);
 static void picker_build(void);
 static void picker_update_lvgl(void);
 static void pin_build(void);
@@ -106,6 +107,7 @@ static void start_build(void);
 static void start_update_lvgl(void);
 static void start_workout_lvgl(const char *id, const char *name, bool guest);
 static void overlay_post(void);
+static void overlay_now(void);
 
 /* Real-finger taps on the puck: keep the press on the button even when the
  * finger slides (LV_OBJ_FLAG_PRESS_LOCK) and allow a generous drift. Without
@@ -127,6 +129,7 @@ static bool button_press_track(lv_event_t *e)
     if (indev) lv_indev_get_point(indev, &pt);
     if (code == LV_EVENT_PRESSED) {
         s_press_pt = pt;
+        ESP_LOGI(TAG, "button press at %d,%d", pt.x, pt.y);
         lv_event_stop_bubbling(e);
         return false;
     }
@@ -160,11 +163,6 @@ static void stop_btn_event(lv_event_t *e)
     if (sp1_trampoline_state() != SP1_IDLE) sp1_trampoline_workout_stop();
 }
 
-static void picker_cancel_event(lv_event_t *e)
-{
-    if (button_press_track(e)) picker_cancel_lvgl();
-}
-
 static void start_go_event(lv_event_t *e)
 {
     if (!button_press_track(e)) return;
@@ -174,8 +172,8 @@ static void start_go_event(lv_event_t *e)
 static void start_change_event(lv_event_t *e)
 {
     if (!button_press_track(e)) return;
-    s_flow = FLOW_PICKER;
-    overlay_post();
+    ESP_LOGI(TAG, "change athlete: back to picker");
+    picker_open_lvgl();
 }
 
 static void gesture_event(lv_event_t *e)
@@ -189,6 +187,7 @@ static void gesture_event(lv_event_t *e)
         s_gesture_down = true;
         s_gesture_start = s_gesture_last = pt;
         s_gesture_t0_ms = now_ms();
+        ESP_LOGI(TAG, "touch down at %d,%d flow=%d", pt.x, pt.y, s_flow);
         return;
     }
     if (!s_gesture_down) return;
@@ -218,16 +217,15 @@ static void gesture_event(lv_event_t *e)
         if (g == SP1_GESTURE_TAP) picker_confirm_lvgl();
         else if (g == SP1_GESTURE_SWIPE_LEFT) picker_step_lvgl(+1);
         else if (g == SP1_GESTURE_SWIPE_RIGHT) picker_step_lvgl(-1);
-        else if (g == SP1_GESTURE_SWIPE_DOWN) picker_cancel_lvgl();
+        else if (g == SP1_GESTURE_SWIPE_DOWN) picker_back_lvgl();
     } else if (s_flow == FLOW_START) {
-        /* Swipe down closes the full-screen card (standard sheet dismiss). */
+        /* Swipe down goes back to the athlete picker (same as Change athlete). */
         if (g == SP1_GESTURE_SWIPE_DOWN) {
-            ESP_LOGI(TAG, "start closed by swipe down");
-            s_flow = FLOW_NONE;
-            overlay_post();
+            ESP_LOGI(TAG, "start back (swipe down)");
+            picker_open_lvgl();
         }
     } else if (s_flow == FLOW_PIN) {
-        /* Swipe down leaves the PIN keypad, same as Cancel. */
+        /* Swipe down goes back to the athlete picker. */
         if (g == SP1_GESTURE_SWIPE_DOWN) pin_cancel_lvgl();
     } else if (s_flow == FLOW_NONE && sp1_trampoline_state() != SP1_IDLE) {
         /* Workout overlay: swipe down stops, swipe up or tap pauses/resumes. */
@@ -327,82 +325,96 @@ static void overlay_build(void)
     lv_obj_center(stop_lbl);
 }
 
-/* arg: "idle", "picker", "pin", "start" or "<state> <count> <elapsed_s>" */
-static void overlay_update_lvgl(const char *arg)
+/* Draws the current flow/status on the LVGL objects. LVGL task only. Reads
+ * the live state, so a queued or repeated post always draws the current
+ * screen (a queued post can never bring an old screen back). */
+static void overlay_render_lvgl(void)
 {
-    if (strcmp(arg, "picker") == 0) {
+    sp1_status_t st;
+    sp1_trampoline_status(&st);
+    if (st.state != SP1_IDLE) {
+        if (!s_overlay) overlay_build();
+        if (s_picker) lv_obj_add_flag(s_picker, LV_OBJ_FLAG_HIDDEN);
+        if (s_pin) lv_obj_add_flag(s_pin, LV_OBJ_FLAG_HIDDEN);
+        if (s_start) lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN);
+        bool was_hidden = lv_obj_has_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
+        if (was_hidden && !sp1_display_card_visible())
+            lv_obj_move_foreground(s_overlay);
+        lv_label_set_text(s_state_lbl,
+                          st.state == SP1_PAUSED ? "PAUSED" : "TRAMPOLINE");
+        lv_label_set_text(s_athlete_lbl,
+                          s_athlete_name[0] ? s_athlete_name : "Guest");
+        lv_label_set_text(s_pause_lbl,
+                          st.state == SP1_PAUSED ? "Resume" : "Pause");
+        lv_label_set_text_fmt(s_count_lbl, "%u", (unsigned)st.count);
+        lv_label_set_text_fmt(s_timer_lbl, "%u:%02u",
+                              (unsigned)(st.elapsed_ms / 1000) / 60,
+                              (unsigned)(st.elapsed_ms / 1000) % 60);
+        /* Re-align after text changes (pivot is the center) so the big count
+         * stays centered. */
+        lv_obj_align(s_count_lbl, LV_ALIGN_CENTER, 0, -70);
+        muse_state_set_asleep(false);
+        return;
+    }
+    int flow = s_flow;
+    if (flow == FLOW_PICKER) {
         if (!s_picker) picker_build();
         if (s_overlay) lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
         if (s_pin) lv_obj_add_flag(s_pin, LV_OBJ_FLAG_HIDDEN);
         if (s_start) lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN);
         picker_update_lvgl();
+        muse_state_set_asleep(false);
         return;
     }
-    if (strcmp(arg, "pin") == 0) {
+    if (flow == FLOW_PIN) {
         if (!s_pin) pin_build();
         if (s_overlay) lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
         if (s_picker) lv_obj_add_flag(s_picker, LV_OBJ_FLAG_HIDDEN);
         if (s_start) lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN);
         pin_sync_lvgl();
+        muse_state_set_asleep(false);
         return;
     }
-    if (strcmp(arg, "start") == 0) {
+    if (flow == FLOW_START) {
         if (!s_start) start_build();
         if (s_overlay) lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
         if (s_picker) lv_obj_add_flag(s_picker, LV_OBJ_FLAG_HIDDEN);
         if (s_pin) lv_obj_add_flag(s_pin, LV_OBJ_FLAG_HIDDEN);
         start_update_lvgl();
+        muse_state_set_asleep(false);
         return;
     }
-    if (strcmp(arg, "idle") == 0) {
-        if (s_overlay) lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
-        if (s_picker) lv_obj_add_flag(s_picker, LV_OBJ_FLAG_HIDDEN);
-        if (s_pin) lv_obj_add_flag(s_pin, LV_OBJ_FLAG_HIDDEN);
-        if (s_start) lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
-    int state = 0;
-    unsigned count = 0, elapsed_s = 0;
-    if (sscanf(arg, "%d %u %u", &state, &count, &elapsed_s) != 3) return;
-    if (!s_overlay) overlay_build();
+    if (s_overlay) lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
     if (s_picker) lv_obj_add_flag(s_picker, LV_OBJ_FLAG_HIDDEN);
     if (s_pin) lv_obj_add_flag(s_pin, LV_OBJ_FLAG_HIDDEN);
     if (s_start) lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN);
-    bool was_hidden = lv_obj_has_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
-    if (was_hidden && !sp1_display_card_visible())
-        lv_obj_move_foreground(s_overlay);
-    lv_label_set_text(s_state_lbl,
-                      state == SP1_PAUSED ? "PAUSED" : "TRAMPOLINE");
-    lv_label_set_text(s_athlete_lbl,
-                      s_athlete_name[0] ? s_athlete_name : "Guest");
-    lv_label_set_text(s_pause_lbl,
-                      state == SP1_PAUSED ? "Resume" : "Pause");
-    lv_label_set_text_fmt(s_count_lbl, "%u", count);
-    lv_label_set_text_fmt(s_timer_lbl, "%u:%02u", elapsed_s / 60,
-                          elapsed_s % 60);
-    /* Re-align after text changes (pivot is the center) so the big count
-     * stays centered. */
-    lv_obj_align(s_count_lbl, LV_ALIGN_CENTER, 0, -70);
 }
+
+static void overlay_update_lvgl(const char *arg)
+{
+    (void)arg;
+    overlay_render_lvgl();
+}
+
+/* LVGL task only: show a screen change at once (no mailbox wait). */
+static void overlay_now(void)
+{
+    overlay_render_lvgl();
+}
+
+/* Any task: ask the LVGL task to apply the current state. If the mailbox
+ * is busy (an LVGL callback posted at the same time), trampoline_task
+ * retries within 10 ms. */
+static volatile bool s_post_pending;
 
 static void overlay_post(void)
 {
     sp1_status_t st;
     sp1_trampoline_status(&st);
-    char arg[48];
-    if (st.state == SP1_IDLE) {
-        if (s_flow == FLOW_PICKER) snprintf(arg, sizeof(arg), "picker");
-        else if (s_flow == FLOW_PIN) snprintf(arg, sizeof(arg), "pin");
-        else if (s_flow == FLOW_START) snprintf(arg, sizeof(arg), "start");
-        else snprintf(arg, sizeof(arg), "idle");
-        if (s_flow != FLOW_NONE) muse_state_set_asleep(false);
-    } else {
-        snprintf(arg, sizeof(arg), "%d %u %u", (int)st.state,
-                 (unsigned)st.count, (unsigned)(st.elapsed_ms / 1000));
-        muse_state_set_asleep(false);
-    }
-    muse_ui_run_in_lvgl(overlay_update_lvgl, arg);  /* retry next tick if busy */
+    if (st.state != SP1_IDLE || s_flow != FLOW_NONE) muse_state_set_asleep(false);
+    if (muse_ui_run_in_lvgl(overlay_update_lvgl, "")) s_post_pending = false;
+    else s_post_pending = true;
 }
 
 /* Called by the identity worker when the athlete cache or verify result
@@ -441,23 +453,6 @@ static void picker_build(void)
     lv_obj_clear_flag(title, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_align(title, LV_ALIGN_TOP_LEFT, 20, 30);
 
-    /* Visible Cancel (standard nav-bar escape; swipe down also closes). */
-    s_picker_cancel = lv_button_create(s_picker);
-    press_lock(s_picker_cancel);
-    lv_obj_set_size(s_picker_cancel, 92, 44);
-    lv_obj_set_ext_click_area(s_picker_cancel, 6);
-    lv_obj_set_style_bg_color(s_picker_cancel, lv_color_hex(0x1a2a3a), 0);
-    lv_obj_set_style_radius(s_picker_cancel, 12, 0);
-    lv_obj_align(s_picker_cancel, LV_ALIGN_TOP_RIGHT, -12, 16);
-    lv_obj_add_event_cb(s_picker_cancel, picker_cancel_event, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(s_picker_cancel, picker_cancel_event, LV_EVENT_RELEASED, NULL);
-    lv_obj_t *cl = lv_label_create(s_picker_cancel);
-    lv_label_set_text(cl, "Cancel");
-    lv_obj_set_style_text_font(cl, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(cl, lv_color_white(), 0);
-    lv_obj_clear_flag(cl, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_center(cl);
-
     s_picker_name = lv_label_create(s_picker);
     lv_label_set_text(s_picker_name, "Guest");
     lv_obj_set_style_text_font(s_picker_name, &lv_font_montserrat_28, 0);
@@ -487,7 +482,7 @@ static void picker_build(void)
 
     s_picker_hint = lv_label_create(s_picker);
     lv_label_set_text(s_picker_hint,
-                      "swipe left/right: change\ntap: choose  -  swipe down: cancel");
+                      "swipe left/right: change\ntap: choose  -  swipe down: back");
     lv_obj_set_style_text_font(s_picker_hint, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(s_picker_hint, lv_color_hex(0x5a6b7a), 0);
     lv_obj_set_style_text_align(s_picker_hint, LV_TEXT_ALIGN_CENTER, 0);
@@ -551,7 +546,7 @@ static void picker_update_lvgl(void)
              muse_wifi_connected() ? "online" : "offline");
     lv_label_set_text(s_picker_meta, meta);
     lv_label_set_text(s_picker_hint,
-                      "swipe left/right: change\ntap: choose  -  swipe down: cancel");
+                      "swipe left/right: change\ntap: choose  -  swipe down: back");
     lv_obj_clear_flag(s_picker, LV_OBJ_FLAG_HIDDEN);
     if (!sp1_display_card_visible()) lv_obj_move_foreground(s_picker);
 }
@@ -582,7 +577,7 @@ static void picker_open_lvgl(void)
              n, s_pick_index);
     sp1_identity_request_refresh();
     muse_state_set_asleep(false);
-    overlay_post();
+    overlay_now();
 }
 
 static void picker_step_lvgl(int dir)
@@ -598,14 +593,14 @@ static void picker_step_lvgl(int dir)
     s_pick_index = next;
     s_picker_anim_dir = dir;
     ESP_LOGI(TAG, "picker move %+d -> index %d of %d", dir, s_pick_index, total);
-    overlay_post();
+    overlay_now();
 }
 
-static void picker_cancel_lvgl(void)
+static void picker_back_lvgl(void)
 {
-    ESP_LOGI(TAG, "picker cancelled");
+    ESP_LOGI(TAG, "picker back (swipe down)");
     s_flow = FLOW_NONE;
-    overlay_post();
+    overlay_now();
 }
 
 static void picker_confirm_lvgl(void)
@@ -620,7 +615,7 @@ static void picker_confirm_lvgl(void)
         s_pending_guest = true;
         s_flow = FLOW_START;
         ESP_LOGI(TAG, "picker picked Guest");
-        overlay_post();
+        overlay_now();
         return;
     }
     sp1_athlete_t *a = &arr[s_pick_index];
@@ -634,14 +629,14 @@ static void picker_confirm_lvgl(void)
         sp1_identity_reset_verify();
         s_flow = FLOW_PIN;
         ESP_LOGI(TAG, "picker picked %s — PIN required", a->name);
-        overlay_post();
+        overlay_now();
     } else {
         strlcpy(s_pending_id, a->id, sizeof(s_pending_id));
         strlcpy(s_pending_name, a->name, sizeof(s_pending_name));
         s_pending_guest = false;
         s_flow = FLOW_START;
         ESP_LOGI(TAG, "picker picked %s", a->name);
-        overlay_post();
+        overlay_now();
     }
 }
 
@@ -702,11 +697,11 @@ static void start_build(void)
 
     lv_obj_t *go = lv_button_create(s_start);
     press_lock(go);
-    lv_obj_set_size(go, 240, 84);
+    lv_obj_set_size(go, 240, 76);
     lv_obj_set_ext_click_area(go, 8);
     lv_obj_set_style_bg_color(go, lv_color_hex(0x2e7d46), 0);
     lv_obj_set_style_radius(go, 20, 0);
-    lv_obj_align(go, LV_ALIGN_CENTER, 0, 55);
+    lv_obj_align(go, LV_ALIGN_CENTER, 0, 34);
     lv_obj_add_event_cb(go, start_go_event, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(go, start_go_event, LV_EVENT_RELEASED, NULL);
     lv_obj_t *gl = lv_label_create(go);
@@ -718,22 +713,22 @@ static void start_build(void)
 
     lv_obj_t *change = lv_button_create(s_start);
     press_lock(change);
-    lv_obj_set_size(change, 200, 44);
+    lv_obj_set_size(change, 240, 52);
     lv_obj_set_ext_click_area(change, 6);
     lv_obj_set_style_bg_color(change, lv_color_hex(0x1a2a3a), 0);
-    lv_obj_set_style_radius(change, 12, 0);
-    lv_obj_align(change, LV_ALIGN_BOTTOM_MID, 0, -56);
+    lv_obj_set_style_radius(change, 14, 0);
+    lv_obj_align(change, LV_ALIGN_CENTER, 0, 106);
     lv_obj_add_event_cb(change, start_change_event, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(change, start_change_event, LV_EVENT_RELEASED, NULL);
     lv_obj_t *chl = lv_label_create(change);
     lv_label_set_text(chl, "Change athlete");
-    lv_obj_set_style_text_font(chl, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(chl, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(chl, lv_color_white(), 0);
     lv_obj_clear_flag(chl, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_center(chl);
 
     lv_obj_t *hint = lv_label_create(s_start);
-    lv_label_set_text(hint, "swipe down: close");
+    lv_label_set_text(hint, "swipe down: back");
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(hint, lv_color_hex(0x5a6b7a), 0);
     lv_obj_clear_flag(hint, LV_OBJ_FLAG_CLICKABLE);
@@ -764,19 +759,19 @@ static void start_workout_lvgl(const char *id, const char *name, bool guest)
     if (!sp1_trampoline_workout_start()) {
         ESP_LOGW(TAG, "start rejected (state %s)",
                  sp1_state_name(sp1_trampoline_state()));
-        overlay_post();
     }
+    overlay_now();  /* apply now: workout overlay, or idle if start was rejected */
 }
 
 /* ---- PIN keypad (LVGL task only) ---- */
 
 static void pin_cancel_lvgl(void)
 {
-    ESP_LOGI(TAG, "pin cancelled");
+    ESP_LOGI(TAG, "pin back (swipe down)");
     s_flow = FLOW_PICKER;
     s_pin_checking = false;
     sp1_identity_reset_verify();
-    overlay_post();
+    overlay_now();
 }
 
 static void pin_key_event(lv_event_t *e)
@@ -930,7 +925,7 @@ static void pin_sync_lvgl(void)
         s_pending_guest = false;
         s_flow = FLOW_START;
         ESP_LOGI(TAG, "pin ok for %s — start screen", s_pin_athlete_name);
-        overlay_post();
+        overlay_now();
         return;
     }
     if (vr == SP1_VERIFY_WRONG_PIN) {
@@ -1103,7 +1098,7 @@ static void trampoline_task(void *arg)
                   "arm<0.80g count>1.40g lockout 300ms auto-end 20s discard<5; "
                   "trampoline.start/stop/pause/resume/status/history; "
                   "ChowGym card tap opens picker (swipe left/right change, "
-                  "tap choose, swipe down/cancel close), Start button, "
+                  "tap choose, swipe down back), Start button, "
                   "Pause/Resume + Stop buttons");
     uint32_t last_rest_log_ms = 0;
     uint32_t last_idle_ui_ms = 0;
@@ -1112,6 +1107,7 @@ static void trampoline_task(void *arg)
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
+        if (s_post_pending) overlay_post();  /* retry a post the mailbox refused */
         muse_motion_sample_t a;
         err = muse_qmi8658_read(&a);
         if (err == ESP_ERR_NOT_FINISHED) continue;
