@@ -34,10 +34,12 @@
   Boot log: `sp1-id: ready` (base http://10.0.0.61:3335, guest UUID), `sp1-id: worker ready`
   (internal free 195871), `athletes fetched: 5 — Dave, Dean(pin), Lin(pin), Mandy, Quinn`;
   heartbeat after Wi-Fi/WS int=19K/12K psram=3432K; no panic/reset.
-- Not verified: no P1 UI/touch/PIN/offline device pass (Dave's gate).
+- Device gate (2026-12-15, Dave): wrong PIN for Dean rejected on screen with the wrong-PIN message and started no session; right PIN started a session attributed to Dean. Mini received P1 session `f9f1be6f-e898-4f70-8016-e960e5c003e5`: Dean, 11 jumps, 11.965 s, `atlanta-skyline`, `dnf`, no PB (shorter than 399 by design).
+- Blemish found: P1 has no RTC time, so session `startedAt`/`endedAt`/`createdAt` post as 1970-01-01. Filed ChowGym #111.
+- Still not verified: Guest, offline queue flush exactly once after reconnect, 399-jump finished climb PB on Mini.
 
 ## Open / next (Dave gates)
-- Run device gate on flashed P1: picker cycle + Guest; wrong PIN rejects and doesn't start; right PIN starts;
+- Remaining device gate: picker cycle + Guest; offline session syncs exactly once after reconnect; 399-jump climb shows PB under the selected athlete on Mini (shorter climbs DNF/no PB by design).
   offline session syncs exactly once after reconnect; 399-jump climb shows PB under the
   selected athlete on Mini (shorter climbs are DNF, no PB by design).
 - Boot log check done 2026-12-15: `sp1-id` worker started, 5 athletes cached, RAM headroom ok.
