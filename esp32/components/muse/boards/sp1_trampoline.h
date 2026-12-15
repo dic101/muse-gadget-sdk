@@ -46,6 +46,10 @@ int sp1_trampoline_history(sp1_history_entry_t *out, int max);
  * workout/idle). Safe from any task; used by the identity worker. */
 void sp1_trampoline_refresh_ui(void);
 
+/* Open the athlete picker overlay if the workout is idle. Safe from any
+ * task; called from the Trampoline page's Choose athlete button. */
+void sp1_trampoline_open_picker(void);
+
 /* Latest accel sample (mg), published by counting task; false if none yet.
  * For avatar roll / snowball gravity — never read IMU directly elsewhere. */
 typedef struct { int32_t x, y, z, mag; uint32_t now_ms; } sp1_accel_t;

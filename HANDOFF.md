@@ -1,51 +1,58 @@
-# HANDOFF.md — SP1 #104 athlete select
+# HANDOFF.md — SP1 #104 athlete select + UI conventions
 
 - Date: 2026-12-15
 - Driver / seat: Dave (driver, gate) / Buffy (Freebuff build seat)
-- Goal: ChowGym #104 — P1/SP1 trampoline athlete select, PIN, guest, Mini PB + offline sync.
-- Follow-up (same day, Dave's go): flashed `muse-gadget.bin` to P1 over `/dev/cu.usbmodem1101`.
+- Goal: ChowGym #104 — P1/SP1 trampoline athlete select, PIN, guest, Mini PB + offline sync;
+  then rework P1 touch navigation/picker to standard conventions and reflash.
 - Base: `sp1-counting` @ `e2faef31076b`; branch `dic101/identity-slice-4-p1-athlete-select`.
 
 ## What changed
 - `esp32/components/muse/boards/sp1_identity.{c,h}` (new): Mini athlete cache (NVS),
   4-digit PIN verify worker, guest profile, NVS offline session queue with UUID and
   idempotent POST `/api/sessions`, NVS `sp1/*` persistence, PSRAM caches.
-- `esp32/components/muse/boards/sp1_trampoline.{c,h}`: athlete picker overlay (tap cycles,
-  swipe up selects, swipe down cancels), PIN keypad, chosen-athlete label on the workout
-  overlay, athlete remembered as default for voice/`trampoline.start`, enqueue at
-  `session_ended` (kept sessions only), session start/end epoch capture.
-- `esp32/components/muse/boards/board_waveshare_s3_18.c`: start identity before trampoline.
-- `esp32/components/muse/CMakeLists.txt`: add `sp1_identity.c`.
-- `esp32/main/app.c`: `trampoline.status` payload shows athlete, cached count, pending count.
+- `esp32/components/muse/boards/sp1_gesture.{h}`: added horizontal swipes
+  (`SWIPE_LEFT`/`SWIPE_RIGHT`); removed idle strip constant.
+- `esp32/components/muse/boards/sp1_trampoline.{c,h}`:
+  - Removed idle bottom-strip + hidden swipe-up hotkey and overlay tap/swipe gestures.
+  - Picker: swipe left/right changes athlete card, tap chooses, `Cancel` button or swipe
+    down closes; hint line updated (`swipe left/right: change / tap: choose - swipe down: cancel`).
+  - After login (no-PIN / Guest / PIN OK): **Start screen** with athlete name, Start,
+    Change athlete, swipe down closes.
+  - Workout overlay: visible **Pause/Resume** and **Stop** buttons (48 px drift tolerance).
+  - Public `sp1_trampoline_open_picker()` for the ChowGym card.
+  - PIN keypad, enqueue/sync, `trampoline.status`, remembered selection unchanged.
+- `esp32/components/muse/muse_ui.c`: added **ChowGym card** tile in the home pager
+  (games col0, ChowGym col1, face col2, Settings col3; 4 page dots); `sp1_title_card()`,
+  `sp1_tramp_build()`, tap opens picker; page name `chowgym`/`games`.
+- Docs: this `CONTEXT.md` + `HANDOFF.md`; puck-lab docs and ChowGym docs updated;
+  puck-lab #17 filed for title cards on Settings/Snowballs + pager dots throughout.
 
 ## Verified
-- Build: from `esp32/`, `. ~/esp/esp-idf-v6/export.sh` then
-  `idf.py -B build-muse-waveshare-s3-18 -DIDF_TARGET=esp32s3 -DSDKCONFIG=build-muse-waveshare-s3-18/sdkconfig -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-waveshare-s3-18" build`
-  -> exit 0; `muse-gadget.bin` size 0x261000, sha256
-  `c749fb2011a3e661787c8a01896f1725fd2b17f5b801f131aecf3bd287056387`.
-  Only pre-existing LVGL deprecation warnings in `sp1_trampoline.c`; no warnings for new files.
-- Live Mini `http://10.0.0.61:3335`: `GET /api/athletes` lists Dave/Dean/Lin/Mandy/Quinn;
-  `POST /api/athletes/90bcb55f-.../verify {"pin":"0000"}` -> HTTP 403.
-- In-memory ChowGym `registry.mjs` contract test: payload shape creates session + PB under
-  athlete (`atlanta-skyline`, 42.5 s), re-POST same UUID returns `created:false` no
-  duplicate, DNF creates session with no PB, Guest profile + session accepted.
-- Flash (2026-12-15, Dave's "push to p1"): esptool v5.7.0 write-flash to `/dev/cu.usbmodem1101`
-  (bootloader, partition table, ota_data, app at 0x20000); hash verified, exit 0.
-  Boot log: `sp1-id: ready` (base http://10.0.0.61:3335, guest UUID), `sp1-id: worker ready`
-  (internal free 195871), `athletes fetched: 5 — Dave, Dean(pin), Lin(pin), Mandy, Quinn`;
-  heartbeat after Wi-Fi/WS int=19K/12K psram=3432K; no panic/reset.
-- Device gate (2026-12-15, Dave): wrong PIN for Dean rejected on screen with the wrong-PIN message and started no session; right PIN started a session attributed to Dean. Mini received P1 session `f9f1be6f-e898-4f70-8016-e960e5c003e5`: Dean, 11 jumps, 11.965 s, `atlanta-skyline`, `dnf`, no PB (shorter than 399 by design).
-- Blemish found: P1 has no RTC time, so session `startedAt`/`endedAt`/`createdAt` post as 1970-01-01. Filed ChowGym #111.
-- Still not verified: Guest, offline queue flush exactly once after reconnect, 399-jump finished climb PB on Mini.
+- Build (both rounds): ESP-IDF v6, esp32s3, board waveshare-s3-18 -> exit 0; latest
+  `muse-gadget.bin` size 0x261000, sha256
+  `6c47d846191852c22b7b6ac5858033a1fb9dd137cb7daa3e352875749e9c8cdd`.
+  Only pre-existing LVGL deprecation warnings in changed files; no new warnings.
+- Host test `sp1_count.c + sp1_count_test.c` (`cc -std=c11 -Wall -Wextra`): ALL PASS
+  including swipe left/right classifier cases.
+- Flashed to P1 `/dev/cu.usbmodem1101` (esptool write-flash, hash verified, exit 0).
+  Boot log: `sp1-id: ready`, `sp1-id: worker ready` (internal free 195759), 5 cached
+  athletes, new `sp1: workout service ready` line with the new flow; UI up 368x448;
+  heartbeat int=19K/12K psram=3430K; no panic/reset.
+- Live Mini contract checks earlier: athletes list, wrong PIN -> HTTP 403; in-memory
+  registry contract test (PB, duplicate UUID no-op, DNF no PB, Guest) passed.
+- Device gate so far (before UI rework, flashed 90ab137d): wrong PIN for Dean rejected on
+  screen, no session; right PIN started; Mini received P1 session
+  `f9f1be6f-e898-4f70-8016-e960e5c003e5` (Dean, 11 jumps, 11.965 s, `atlanta-skyline`,
+  `dnf`, no PB by design).
 
 ## Open / next (Dave gates)
-- Remaining device gate: picker cycle + Guest; offline session syncs exactly once after reconnect; 399-jump climb shows PB under the selected athlete on Mini (shorter climbs DNF/no PB by design).
-  offline session syncs exactly once after reconnect; 399-jump climb shows PB under the
-  selected athlete on Mini (shorter climbs are DNF, no PB by design).
-- Boot log check done 2026-12-15: `sp1-id` worker started, 5 athletes cached, RAM headroom ok.
+- Device gate on the new UI flow: swipe right to ChowGym card, tap, picker swipe/tap/Cancel/
+  swipe down, PIN wrong/right, Start screen, Start -> Pause/Resume/Stop; Guest; offline
+  flush exactly once after reconnect; 399-jump climb PB under selected athlete on Mini.
+- Blemish ChowGym #111: P1 has no RTC time, so session dates post as 1970-01-01.
+- Puck-lab #17: matching title cards for Settings/Snowballs + pager dots throughout.
 
 ## Session stats (this session only)
-- Model: DeepSeek V4.1 Flash Fast (Freebuff); effort level not exposed to this seat.
-- Wall clock: 2026-12-15, ended ~15:38 EST; exact start not recorded by this seat.
-- Automatic compactions: 1.
-- Tokens/cost: not exposed to this seat; not estimated.
+- Model: DeepSeek V4.1 Flash Fast (Freebuff); effort level not exposed.
+- Wall clock: 2026-12-15, ended ~16:35 EST; exact start not recorded.
+- Automatic compactions/tokens/cost: not exposed to this seat; not estimated.

@@ -252,6 +252,7 @@ bool muse_ui_volume_swiping(void)
 static lv_obj_t *s_settings;
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
 static lv_obj_t *s_games;  /* SP1 swipe compass: right = games (puck-lab#14) */
+static lv_obj_t *s_tramp;  /* ChowGym card: swipe right from home, tap to open */
 #endif
 static lv_obj_t *s_status;     /* the Status page, one swipe right of the home */
 /* Page dots, at most: the latest reply (CONFIG_MUSE_LATEST_REPLY), Status
@@ -1992,13 +1993,17 @@ static void build_screen(void)
             s_status = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT);
         }
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
-        /* SP1 compass: games <- swipe right - home - swipe left -> Settings. */
+        /* SP1 pager: games <- swipe right - ChowGym - home - swipe left -> Settings. */
         s_games = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT); s_games_fwd = s_games;
         lv_obj_set_scrollbar_mode(s_games, LV_SCROLLBAR_MODE_OFF);
         muse_theme_set_style_bg_color(s_games, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(s_games, LV_OPA_COVER, 0);
+        s_tramp = lv_tileview_add_tile(s_tv, 1, 0, LV_DIR_HOR);
+        lv_obj_set_scrollbar_mode(s_tramp, LV_SCROLLBAR_MODE_OFF);
+        muse_theme_set_style_bg_color(s_tramp, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(s_tramp, LV_OPA_COVER, 0);
         left_pages = true;
-        s_face = lv_tileview_add_tile(s_tv, 1, 0, LV_DIR_HOR);
+        s_face = lv_tileview_add_tile(s_tv, 2, 0, LV_DIR_HOR);
 #else
         s_face = lv_tileview_add_tile(s_tv, s_home ? 1 : 0, 0, s_home ? LV_DIR_HOR : LV_DIR_RIGHT);
 #endif
@@ -2019,7 +2024,7 @@ static void build_screen(void)
         s_settings = lv_tileview_add_tile(s_tv, s_home ? 3 : 2, 0, LV_DIR_LEFT);
 #else
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
-        s_settings = lv_tileview_add_tile(s_tv, 2, 0, LV_DIR_LEFT);
+        s_settings = lv_tileview_add_tile(s_tv, 3, 0, LV_DIR_LEFT);
 #else
         s_settings = lv_tileview_add_tile(s_tv, s_home ? 2 : 1, 0, LV_DIR_LEFT);
 #endif
@@ -2824,7 +2829,7 @@ static void build_overlays(void)
     const int latest = 0;
 #endif
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
-    s_ndots = s_tv ? 3 : 0;  /* games, face, Settings */
+    s_ndots = s_tv ? 4 : 0;  /* games, ChowGym, face, Settings */
 #else
     s_ndots = s_tv ? latest + (s_home ? 3 : 2) : 0;
 #endif
@@ -3171,7 +3176,12 @@ static void update_chrome(float now)
         bool locked = muse_passcode_ui_locked_face();   /* locked: no Status, Settings or menus */
         s_swipe_enabled = (!page || !subpage) && !muse_home_holding() && !call && !locked;
         update_tileview_swipe();   /* nor while the screen mic, a volume swipe or a toggled note holds it */
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+        int dot = page ? s_ndots - 1 : active == s_face ? s_ndots - 2
+                : active == s_tramp ? s_ndots - 3 : 0;
+#else
         int dot = page ? s_ndots - 1 : active == s_face ? s_ndots - 2 : active == s_status ? s_ndots - 3 : 0;
+#endif
         bool bench = muse_home_bench_shown();   /* the "Bench" mark takes their place */
         int shown = dot * 2 + (page && subpage) + (locked ? 8 : 0) + (bench ? 16 : 0);
         if (shown != s_shown_page) {
@@ -3986,6 +3996,12 @@ void muse_ui_page_name(char *buf, size_t n)
         strlcpy(buf, muse_menu_is_open() ? "menu" : "face", n);
     } else if (s_status && lv_tileview_get_tile_active(s_tv) == s_status) {
         strlcpy(buf, "status", n);
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    } else if (lv_tileview_get_tile_active(s_tv) == s_tramp) {
+        strlcpy(buf, "chowgym", n);
+    } else if (lv_tileview_get_tile_active(s_tv) == s_games) {
+        strlcpy(buf, "games", n);
+#endif
 #if CONFIG_MUSE_LATEST_REPLY
     } else if (lv_tileview_get_tile_active(s_tv) == muse_latest_reply_tile()) {
         strlcpy(buf, "latest_reply", n);
@@ -4177,6 +4193,82 @@ static void sp1_games_build(void)
         lv_obj_center(l);
         lv_obj_move_foreground(btn);
     }
+}
+
+/* ChowGym card page: a title card and a big tappable "Tap to open" card.
+ * Tap opens the athlete picker overlay (then PIN if needed, then Start). */
+static lv_point_t s_tramp_press_pt;
+static void sp1_tramp_open_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_point_t pt = {0, 0};
+    if (s_indev) lv_indev_get_point(s_indev, &pt);
+    if (code == LV_EVENT_PRESSED) {
+        s_tramp_press_pt = pt;
+        return;
+    }
+    if (code != LV_EVENT_RELEASED) return;
+    int dx = pt.x - s_tramp_press_pt.x, dy = pt.y - s_tramp_press_pt.y;
+    if (dx > 48 || dx < -48 || dy > 48 || dy < -48) return;
+    ESP_LOGI(TAG, "chowgym card: open athlete picker");
+    sp1_trampoline_open_picker();
+}
+
+static lv_obj_t *sp1_title_card(lv_obj_t *parent, const char *title, const char *sub)
+{
+    lv_obj_t *card = lv_obj_create(parent);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(card, LV_PCT(92), 78);
+    lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 14);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x141c26), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(0x2a3a4a), 0);
+    lv_obj_set_style_border_width(card, 2, 0);
+    lv_obj_set_style_radius(card, 20, 0);
+    lv_obj_set_style_pad_all(card, 0, 0);
+    lv_obj_t *t = lv_label_create(card);
+    lv_label_set_text(t, title);
+    lv_obj_set_style_text_font(t, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(t, lv_color_hex(0x8ecae6), 0);
+    lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 18, 4);
+    lv_obj_t *l = lv_label_create(card);
+    lv_label_set_text(l, sub);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(0x8aa0b4), 0);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_LEFT, 18, -6);
+    return card;
+}
+
+static void sp1_tramp_build(void)
+{
+    if (!s_tramp) return;
+    lv_obj_remove_flag(s_tramp, LV_OBJ_FLAG_SCROLLABLE);
+    sp1_title_card(s_tramp, "ChowGym", "Trampoline");
+
+    lv_obj_t *open = lv_button_create(s_tramp);
+    lv_obj_set_size(open, LV_PCT(92), 240);
+    lv_obj_set_ext_click_area(open, 6);
+    lv_obj_set_style_bg_color(open, lv_color_hex(0x1a1530), 0);
+    lv_obj_set_style_border_color(open, lv_color_hex(0x2a3a4a), 0);
+    lv_obj_set_style_border_width(open, 2, 0);
+    lv_obj_set_style_radius(open, 20, 0);
+    lv_obj_align(open, LV_ALIGN_TOP_MID, 0, 110);
+    lv_obj_add_event_cb(open, sp1_tramp_open_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(open, sp1_tramp_open_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_t *t = lv_label_create(open);
+    lv_label_set_text(t, "Tap to open");
+    lv_obj_set_style_text_font(t, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(t, lv_color_white(), 0);
+    lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(t, LV_ALIGN_CENTER, 0, -18);
+    lv_obj_t *l = lv_label_create(open);
+    lv_label_set_text(l, "Pick athlete and start");
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(0x8aa0b4), 0);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(l, LV_ALIGN_CENTER, 0, 26);
 }
 
 static void sp1_tick(void)
@@ -4583,6 +4675,7 @@ esp_err_t muse_ui_start(void)
     }
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
     sp1_games_build();
+    sp1_tramp_build();
 #endif
     if (s_settings) {
         muse_settings_ui_build(s_settings);

@@ -133,11 +133,15 @@ int main(void)
           "auto-end keeps 7, handling sample not counted");
 
 
-    /* Slice 3.1 gesture classifier. */
+    /* Gesture classifier (picker carousel + card dismiss). */
     CHECK(sp1_gesture_classify(5, -120, 300) == SP1_GESTURE_SWIPE_UP,
-          "swipe up starts");
+          "swipe up");
     CHECK(sp1_gesture_classify(-8, 90, 250) == SP1_GESTURE_SWIPE_DOWN,
-          "swipe down stops");
+          "swipe down");
+    CHECK(sp1_gesture_classify(-120, 8, 300) == SP1_GESTURE_SWIPE_LEFT,
+          "swipe left");
+    CHECK(sp1_gesture_classify(120, -20, 300) == SP1_GESTURE_SWIPE_RIGHT,
+          "swipe right");
     CHECK(sp1_gesture_classify(3, -4, 120) == SP1_GESTURE_TAP, "tap");
     CHECK(sp1_gesture_classify(0, -59, 300) == SP1_GESTURE_NONE,
           "59px up is not a swipe");
@@ -145,8 +149,8 @@ int main(void)
           "60px/800ms boundary swipe");
     CHECK(sp1_gesture_classify(0, -120, 801) == SP1_GESTURE_NONE,
           "slow drag is not a swipe");
-    CHECK(sp1_gesture_classify(120, -90, 300) == SP1_GESTURE_NONE,
-          "horizontal-dominant is not a vertical swipe");
+    CHECK(sp1_gesture_classify(120, -90, 300) == SP1_GESTURE_SWIPE_RIGHT,
+          "horizontal-dominant is a horizontal swipe");
     CHECK(sp1_gesture_classify(0, 120, 300) != SP1_GESTURE_TAP,
           "swipe never also taps");
     CHECK(sp1_gesture_classify(25, 0, 200) == SP1_GESTURE_NONE,

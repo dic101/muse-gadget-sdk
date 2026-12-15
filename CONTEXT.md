@@ -7,23 +7,30 @@
   workout overlay, Matty voice, and Mini athlete identity.
 
 ## Now (2026-12-15)
-- ChowGym #104 built on this branch; **flashed to P1 on 2026-12-15** (Dave's go; device gate partly done):
-  - idle swipe-up opens the athlete picker (cached Mini list + Guest); tap cycles,
-    swipe up picks, swipe down cancels;
-  - athletes with `hasPin` open a 4-digit keypad; PIN checked by
-    `POST /api/athletes/:id/verify`; wrong PIN (403) shows an error and starts no session;
-  - finished kept sessions queue in NVS (`sp1`/`pending`) with an idempotent UUID and
-    post to Mini `:3335` on reconnect / every ~5 s while pending; 4xx drops, 5xx keeps;
-  - P1 session maps to the phone's trampoline climb `atlanta-skyline` (399 jumps):
-    `finished` at >=399 derives the athlete PB on the Mini, shorter is `dnf`;
-  - Guest uses a stable local UUID profile, auto-created on the Mini before posting;
+- ChowGym #104 on this branch; **flashed to P1** (latest UI rework included):
+  - **Home pager:** games <- swipe right - **ChowGym card** - home - swipe left -> Settings.
+    The ChowGym card has a title card ("ChowGym" / "Trampoline") and a big "Tap to open"
+    card; tap opens the athlete picker overlay.
+  - **Picker (athlete choices):** swipe left/right changes the athlete card, tap chooses it,
+    `Cancel` button or swipe down closes. Coachmark line shows `< n of total > - PIN/no PIN -
+    Mini online/offline`. Athletes with `hasPin` open the 4-digit keypad (tap keys,
+    auto-verify at 4 digits via `POST /api/athletes/:id/verify`); wrong PIN (403) shows the
+    error and starts no session, `Cancel` returns to the picker.
+  - **Start screen** after successful login: athlete name, **Start**, **Change athlete**;
+    swipe down closes to the ChowGym card.
+  - **Workout overlay:** visible **Pause/Resume** and **Stop** buttons (tap on release,
+    48 px drift tolerance); no hidden stop gesture. `trampoline.start/stop/pause/resume`
+    app/voice commands still work and use the last remembered athlete or Guest.
+  - Finished kept sessions queue in NVS (`sp1`/`pending`) with an idempotent UUID and post
+    to Mini `:3335` on reconnect / every ~5 s while pending; 4xx drops, 5xx keeps. Session
+    maps to `atlanta-skyline` (399 jumps): `finished` at >=399 derives the athlete PB,
+    shorter is `dnf`. Guest uses a stable local UUID profile.
   - `trampoline.status` payload adds `athlete_id`/`athlete_name`/`guest`/
     `athletes_cached`/`pending_sessions`.
 
 ## Next
-- Device gate so far (2026-12-15): Dean wrong PIN rejected on screen (no session); right PIN
-  started and Mini received the 11-jump DNF session under Dean. Still to test: Guest, offline
-  queue flush once, 399-jump finished climb PB. Blemish: P1 session dates are 1970 (no RTC) —
-  ChowGym #111.
-- First boot checked 2026-12-15: `sp1-id` worker ready, 5 athletes fetched, internal RAM ok
-  (196 KB free pre-Wi-Fi, 19 KB free during heartbeat).
+- Device gate (new UI flow): swipe to ChowGym card -> tap -> picker (swipe/tap/Cancel/swipe
+  down) -> PIN -> Start screen -> Start -> Pause/Resume/Stop; Guest; offline queue flush
+  exactly once; 399-jump finished climb PB under the selected athlete.
+- Blemish ChowGym #111: P1 session dates post as 1970 (no RTC).
+- Puck-lab #17 (follow-up): title cards for Settings/Snowballs and pager dots throughout.
