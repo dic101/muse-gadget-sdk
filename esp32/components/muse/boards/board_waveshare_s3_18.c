@@ -45,6 +45,7 @@
 #include "muse_mem.h"
 #include "muse_pmu.h"
 #include "sp1_trampoline.h"   /* SP1 slice 1+2: bounce counting task */
+#include "sp1_identity.h"    /* ChowGym #104: athlete picker + Mini sync */
 #include "sp1_ble_scanner.h"
 #include "sp1_display.h"
 #include "sp1_sd.h"
@@ -78,6 +79,9 @@ static esp_err_t reset_panel_and_touch(void)
 static esp_err_t init(void)
 {
     ESP_RETURN_ON_ERROR(bsp_i2c_init(), TAG, "i2c");
+    /* ChowGym #104 identity before counting so the last athlete is loaded. */
+    if (sp1_identity_start() != ESP_OK)
+        ESP_LOGW(TAG, "SP1 identity task failed to start");
     /* SP1 counting owns the QMI8658 (no motion gestures on this board). */
     if (sp1_trampoline_start(bsp_i2c_get_handle()) != ESP_OK)
         ESP_LOGW(TAG, "SP1 counting task failed to start");

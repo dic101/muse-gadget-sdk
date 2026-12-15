@@ -247,7 +247,7 @@ if(CONFIG_MUSE_ENABLED)
     elseif(CONFIG_MUSE_BOARD_WAVESHARE_S3_18)
         list(APPEND srcs "boards/board_waveshare_s3_18.c" "boards/muse_lcd_bands.c"
             "boards/qmi8658_motion.c" "boards/sp1_count.c" "boards/sp1_trampoline.c"
-            "boards/sp1_ble_scanner.c" "boards/sp1_display.c" "boards/sp1_sd.c")
+            "boards/sp1_identity.c" "boards/sp1_ble_scanner.c" "boards/sp1_display.c" "boards/sp1_sd.c")
     elseif(CONFIG_MUSE_BOARD_WAVESHARE_C6_206)
         list(APPEND srcs "boards/board_waveshare_c6_206.c")
     elseif(CONFIG_MUSE_BOARD_SENSECAP_WATCHER)

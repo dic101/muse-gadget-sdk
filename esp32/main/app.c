@@ -120,6 +120,7 @@
 #endif
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
 #include "boards/sp1_trampoline.h"  /* SP1 slice 3: trampoline.* commands */
+#include "boards/sp1_identity.h"    /* ChowGym #104: athlete picker + Mini sync */
 #include "boards/sp1_ble_scanner.h" /* SP1 ble.repeater_* commands */
 #include "boards/sp1_display.h"    /* SP1 display.* commands */
 #include "muse_state.h"            /* muse_state_power: charging */
@@ -3863,6 +3864,21 @@ static cJSON *trampoline_status_payload(void) {
         cJSON_AddNumberToObject(payload, "battery_pct", st.battery_pct);
     else
         cJSON_AddNullToObject(payload, "battery_pct");
+    char aid[40] = "", aname[40] = "";
+    bool is_guest = false;
+    if (sp1_identity_last_selection(aid, sizeof(aid), aname, sizeof(aname),
+                                    &is_guest)) {
+        cJSON_AddStringToObject(payload, "athlete_id", aid);
+        cJSON_AddStringToObject(payload, "athlete_name", aname);
+    } else {
+        cJSON_AddStringToObject(payload, "athlete_name", "Guest");
+        is_guest = true;
+    }
+    cJSON_AddBoolToObject(payload, "guest", is_guest);
+    cJSON_AddNumberToObject(payload, "athletes_cached",
+                            sp1_identity_athlete_count());
+    cJSON_AddNumberToObject(payload, "pending_sessions",
+                            sp1_identity_pending_count());
     return payload;
 }
 

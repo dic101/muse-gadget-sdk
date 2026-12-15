@@ -42,6 +42,10 @@ sp1_state_t sp1_trampoline_state(void);
 /* Newest first; returns entries filled (<= max). */
 int sp1_trampoline_history(sp1_history_entry_t *out, int max);
 
+/* Ask the LVGL task to redraw the current trampoline flow (picker/PIN/
+ * workout/idle). Safe from any task; used by the identity worker. */
+void sp1_trampoline_refresh_ui(void);
+
 /* Latest accel sample (mg), published by counting task; false if none yet.
  * For avatar roll / snowball gravity — never read IMU directly elsewhere. */
 typedef struct { int32_t x, y, z, mag; uint32_t now_ms; } sp1_accel_t;
