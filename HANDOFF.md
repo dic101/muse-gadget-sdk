@@ -49,7 +49,15 @@
 - Device gate on the new UI flow: swipe right to ChowGym card, tap, picker swipe/tap/Cancel/
   swipe down, PIN wrong/right, Start screen, Start -> Pause/Resume/Stop; Guest; offline
   flush exactly once after reconnect; 399-jump climb PB under selected athlete on Mini.
-- Blemish ChowGym #111: P1 has no RTC time, so session dates post as 1970-01-01.
+- Blemish ChowGym #111 **fixed** (commit follows this handoff): `sp1_identity.c` captures
+  the Mini HTTP `Date` header and sets the clock with `settimeofday` on the first response
+  after boot; `build_session_json` derives a missing `startedAt` from `endedAt` minus the
+  duration (and uses the clock at flush if a session ended before the clock was set).
+  Build `muse-gadget.bin` sha256 `677e5c276089c6c69f9d68377cb5fa9117f898578e954fc4db4900c95ab39708`;
+  flashed to P1 `/dev/cu.usbmodem1101` (hash verified). Boot log:
+  `sp1-id: clock set from Mini Date header: 1797370560 (Tue, 15 Dec 2026 21:36:00 GMT)`.
+  Note: no SNTP runs on the gadget; clock sync depends on reaching the Mini (same network
+  needed for session sync anyway).
 - Puck-lab #17: matching title cards for Settings/Snowballs + pager dots throughout.
 
 ## Session stats (this session only)

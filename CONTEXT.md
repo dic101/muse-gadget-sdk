@@ -32,5 +32,7 @@
 - Device gate (new UI flow): swipe to ChowGym card -> tap -> picker (swipe/tap/Cancel/swipe
   down) -> PIN -> Start screen -> Start -> Pause/Resume/Stop; Guest; offline queue flush
   exactly once; 399-jump finished climb PB under the selected athlete.
-- Blemish ChowGym #111: P1 session dates post as 1970 (no RTC).
+- ChowGym #111 fixed 2026-12-15: P1 clock is set from the Mini HTTP `Date` header on
+  the first response after boot (no RTC/SNTP needed); offline fallback derives missing
+  start/end from the session duration and the clock at flush. Boot log confirms clock set.
 - Puck-lab #17 (follow-up): title cards for Settings/Snowballs and pager dots throughout.

@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include "cJSON.h"
@@ -192,10 +194,68 @@ typedef struct {
     char *buf;
     size_t cap;
     size_t len;
+    char date[40];
 } resp_t;
+
+/* Civil date -> Unix days (Howard Hinnant's algorithm), no locale/timegm. */
+static int64_t days_from_civil(int y, unsigned m, unsigned d)
+{
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (int64_t)era * 146097 + (int64_t)doe - 719468;
+}
+
+/* The P1 has no RTC and nothing runs SNTP on the gadget: without a phone
+ * the clock stays at 1970. The Mini always answers HTTP with a Date header;
+ * set the clock from it on the first response after boot (ChowGym #111). */
+static void sync_clock_from_http_date(const char *date)
+{
+    if (!date || !date[0]) return;
+    time_t now = time(NULL);
+    if (now >= 1704067200) return;  /* clock already set (2024-01-01) */
+    char wkd[8] = "", mon[8] = "";
+    int day = 0, year = 0, hh = 0, mm = 0, ss = 0;
+    if (sscanf(date, "%7s %d %7s %d %d:%d:%d",
+               wkd, &day, mon, &year, &hh, &mm, &ss) != 7) {
+        ESP_LOGW(TAG, "unparsed HTTP Date: %s", date);
+        return;
+    }
+    static const char *const months[12] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    int m = 0;
+    for (int i = 0; i < 12; i++) {
+        if (!strcasecmp(mon, months[i])) { m = i + 1; break; }
+    }
+    if (m == 0 || day < 1 || day > 31 || year < 2024 || year > 2100 ||
+        hh > 23 || mm > 59 || ss > 60) {
+        ESP_LOGW(TAG, "bad HTTP Date: %s", date);
+        return;
+    }
+    int64_t epoch = days_from_civil(year, (unsigned)m, (unsigned)day) * 86400
+                  + hh * 3600 + mm * 60 + ss;
+    struct timeval tv = { .tv_sec = (time_t)epoch, .tv_usec = 0 };
+    if (settimeofday(&tv, NULL) == 0) {
+        ESP_LOGI(TAG, "clock set from Mini Date header: %lld (%s)",
+                 (long long)epoch, date);
+    } else {
+        ESP_LOGW(TAG, "settimeofday failed for %s", date);
+    }
+}
 
 static esp_err_t http_event(esp_http_client_event_t *evt)
 {
+    if (evt->event_id == HTTP_EVENT_ON_HEADER && evt->user_data &&
+        evt->header_key && !strcasecmp(evt->header_key, "Date")) {
+        resp_t *r = (resp_t *)evt->user_data;
+        strlcpy(r->date, evt->header_value ? evt->header_value : "",
+                sizeof(r->date));
+        return ESP_OK;
+    }
     if (evt->event_id == HTTP_EVENT_ON_DATA && evt->user_data && evt->data_len > 0) {
         resp_t *r = (resp_t *)evt->user_data;
         size_t room = r->len + 1 < r->cap ? r->cap - r->len - 1 : 0;
@@ -219,7 +279,7 @@ static int http_json(const char *method, const char *path, const char *body,
     }
     char url[192];
     snprintf(url, sizeof(url), "%s%s", s_base_url, path);
-    resp_t r = { .buf = resp, .cap = resp_cap, .len = 0 };
+    resp_t r = { .buf = resp, .cap = resp_cap, .len = 0, .date = "" };
     if (resp && resp_cap) resp[0] = 0;
     bool post = strcmp(method, "POST") == 0;
     esp_http_client_config_t cfg = {
@@ -245,6 +305,7 @@ static int http_json(const char *method, const char *path, const char *body,
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "%s %s failed: %s", method, path, esp_err_to_name(err));
     }
+    if (err == ESP_OK && r.date[0]) sync_clock_from_http_date(r.date);
     return status;
 }
 
@@ -351,13 +412,14 @@ static char *build_session_json(const sp1_pending_session_t *p)
     int64_t now = (int64_t)time(NULL);
     double dur = p->duration_ms / 1000.0;
     if (start < 1700000000 || end < 1700000000) {
-        if (now >= 1700000000) {
-            end = now;
-            start = now - (int64_t)(dur + 0.5);
-        } else {
-            start = 0;
-            end = (int64_t)(dur + 0.5);
-        }
+        /* No RTC at session end/start: prefer the clock now (synced from
+         * the Mini Date header at Wi-Fi up or on this response), work back
+         * from the end time for a start captured before the clock was set. */
+        if (end < 1700000000 && now >= 1700000000) end = now;
+        if (start < 1700000000 && end >= 1700000000)
+            start = end - (int64_t)(dur + 0.5);
+        if (end < 1700000000) end = (int64_t)(dur + 0.5);
+        if (start < 1700000000) start = 0;
     }
     char started[26], ended[26];
     iso_from_epoch(start, started);
