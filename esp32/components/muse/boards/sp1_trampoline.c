@@ -869,22 +869,28 @@ static void pin_build(void)
     };
     for (int i = 0; i < 12; i++) {
         int col = i % 3, row = i / 3;
+        bool action = row == 3;
         lv_obj_t *btn = lv_button_create(s_pin);
         press_lock(btn);
-        lv_obj_set_size(btn, 112, 44);
-        lv_obj_set_pos(btn, 16 + col * 116, 102 + row * 48);
+        /* Bottom row (Cancel / 0 / Del) is bigger for real-finger taps. */
+        if (action) {
+            lv_obj_set_size(btn, col == 1 ? 76 : 132, 72);
+            lv_obj_set_pos(btn, col == 0 ? 9 : (col == 1 ? 146 : 227), 246);
+            lv_obj_set_ext_click_area(btn, 4);
+        } else {
+            lv_obj_set_size(btn, 112, 44);
+            lv_obj_set_pos(btn, 16 + col * 116, 102 + row * 48);
+            lv_obj_set_ext_click_area(btn, 2);
+        }
         lv_obj_set_style_bg_color(btn, lv_color_hex(0x1a2a3a), 0);
         lv_obj_set_style_radius(btn, 12, 0);
-        lv_obj_set_ext_click_area(btn, 2);
         lv_obj_add_event_cb(btn, pin_key_event, LV_EVENT_PRESSED, (void *)keys[i]);
         lv_obj_add_event_cb(btn, pin_key_event, LV_EVENT_RELEASED, (void *)keys[i]);
         lv_obj_t *lbl = lv_label_create(btn);
         if (!strcmp(keys[i], "cancel")) lv_label_set_text(lbl, "Cancel");
         else if (!strcmp(keys[i], "del")) lv_label_set_text(lbl, "Del");
         else lv_label_set_text(lbl, keys[i]);
-        lv_obj_set_style_text_font(lbl,
-            (!strcmp(keys[i], "cancel") || !strcmp(keys[i], "del"))
-                ? &lv_font_montserrat_20 : &lv_font_montserrat_28, 0);
+        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_28, 0);
         lv_obj_set_style_text_color(lbl, lv_color_white(), 0);
         lv_obj_clear_flag(lbl, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_center(lbl);

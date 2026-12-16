@@ -9,7 +9,7 @@
 ## Now (2026-12-15, late evening)
 - ChowGym #104 on this branch; **P1 flashed** with the #112 fixes plus the swipe-back /
   blemish follow-ups (`muse-gadget.bin` sha256
-  `3c656a77ef56c437c99e27f53cb2260059887e26b43998af06aedae727758baa`, size 0x261000):
+  `b318d63d95b213d4b98258c071fa518bc608d56ac46747712d52152b901c6a83`, size 0x261000):
   - **Home pager:** games <- ChowGym card - home -> Settings (4 page dots). ChowGym title
     card shows the **ChowGym app icon** (`chowgym_icon.c`, 60x60) and "Trampoline - Atlanta
     Skyline"; big "Tap to open" card opens the picker.
@@ -23,15 +23,18 @@
     workout line "Workout: Atlanta Skyline - 399 jumps". Athlete name centered.
   - **PIN keypad:** tap keys, auto-verify at 4 digits; wrong PIN shows error and starts no
     session. `Cancel` key or swipe down returns to the picker (Cancel keeps the chosen
-    athlete). Keys press-locked; keypad compact (112x44, rows y 102/150/198/246..290).
+    athlete). Keys press-locked; digits compact (112x44, rows y 102/150/198), bottom row
+    **Cancel / 0 / Del bigger (132x72 / 76x72 / 132x72, y 246..318, ext click 4)** for
+    real-finger taps.
   - **Start screen:** "Course: Atlanta Skyline", "399 jumps to finish - free jump",
     "Ready to jump?", centered athlete name, **Start** (240x76, y 220..296). **Change athlete
     button removed** (swipe down is back to the picker).
   - **Workout overlay:** visible **Pause/Resume** and **Stop** buttons (150x56, y 230..286,
     press-locked, 80 px drift); swipe down ends the workout and shows the Start screen for
     the same athlete, swipe up/tap pauses/resumes; course line; big centered count (3x).
-  - **Dead bottom band workaround:** on real P1 glass, controls below ~y 300 do not respond
-    (Change athlete, Pause/Stop, PIN bottom row). All buttons are now above y≈296.
+  - **Bottom-band note:** controls below ~y 300 seemed dead with real fingers, but Cancel/Del
+    did work at y 268 — the real problem was a small hitbox. All buttons stay above y≈318;
+    Cancel/Del/0 are enlarged.
   - **UI updates:** touch-driven screen changes render at once on the LVGL task
     (`overlay_now()`); worker posts retry within 10 ms if the `muse_ui_run_in_lvgl` mailbox
     is busy, and the posted callback redraws from live flow/status.
@@ -47,10 +50,9 @@
     course labels, ChowGym icon.
 
 ## Next
-- Dave device gate on the new flow and build: picker (back keeps chosen athlete) -> PIN
-  (Cancel/Del keys now above the dead band, swipe down back) -> Start (no Change athlete;
-  Start; swipe down back) -> workout (Pause/Resume/Stop now above the dead band; swipe down
-  ends workout and shows Start for the same athlete); Guest; offline queue flush exactly
-  once; 399-jump finished climb PB under the selected athlete. If the bottom band still
-  fails, capture the `sp1:` touch-down / pin key coordinates from the serial log.
+- Dave device gate on the new flow and build (`b318d63d`): picker (back keeps chosen athlete)
+  -> PIN (bigger Cancel/Del/0, swipe down back) -> Start (Start; swipe down back) ->
+  workout (Pause/Resume/Stop; swipe down ends workout and shows Start for the same athlete);
+  Guest; offline queue flush exactly once; 399-jump finished climb PB under the selected
+  athlete. If a button still misses, capture the `sp1:` touch-down / pin key coordinates.
 - Puck-lab #17 (follow-up): title cards for Settings/Snowballs and pager dots throughout.
