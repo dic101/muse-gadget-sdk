@@ -48,7 +48,14 @@ bool tat_shim_init(const tat_game_t *game, uint16_t *fb368, tat_scale_mode_t mod
 void tat_shim_step(float dt);
 void tat_shim_shutdown(void);
 #ifdef TAT_HOST_BUILD
+typedef void (*tat_host_tone_cb_t)(const tat_tone_t *t);
+typedef void (*tat_host_save_cb_t)(const char *ns, const char *key, int val);
 void tat_shim_host_set_save_file(const char *path);
+void tat_shim_host_set_assets(const uint8_t *ball, size_t ball_len,
+                              const uint8_t *flag, size_t flag_len);
+void tat_shim_host_set_tone_cb(tat_host_tone_cb_t cb);
+void tat_shim_host_set_save_cb(tat_host_save_cb_t cb);
+void tat_shim_host_preload_kv(const char *ns, const char *key, int val);
 #endif
 
 /* Inputs. */

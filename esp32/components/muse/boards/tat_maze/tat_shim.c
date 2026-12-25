@@ -72,6 +72,19 @@ typedef struct {
 #define CIRCLE_CX    184
 #define CIRCLE_CY    184
 
+#ifdef TAT_HOST_BUILD
+typedef struct {
+    char ns[16];
+    char key[16];
+    int val;
+    bool used;
+} host_kv_entry_t;
+
+static tat_host_tone_cb_t s_host_tone_cb;
+static tat_host_save_cb_t s_host_save_cb;
+static host_kv_entry_t s_host_preload_kv[MAX_HOST_KV];
+#endif
+
 static struct {
     uint16_t *fb;
     const tat_game_t *game;
@@ -109,7 +122,7 @@ static struct {
     bool begun;
     bool active;
 #ifdef TAT_HOST_BUILD
-    struct { char ns[16]; char key[16]; int val; bool used; } kv[MAX_HOST_KV];
+    host_kv_entry_t kv[MAX_HOST_KV];
     char save_file[256];
 #endif
 } s;
@@ -794,8 +807,14 @@ static void api_menu_toggle_sound(void)
  * this spike (dic101/puck-lab#18). */
 static void api_tone(const tat_tone_t *t)
 {
-    (void)t;
-    if (s.volume > 0) s.tone_count++;
+    if (s.volume > 0) {
+        s.tone_count++;
+#ifdef TAT_HOST_BUILD
+        if (t && s_host_tone_cb) s_host_tone_cb(t);
+#else
+        (void)t;
+#endif
+    }
 }
 
 static int api_volume(void) { return s.volume; }
@@ -808,6 +827,35 @@ static void save_namespace(char out[16])
 }
 
 #ifdef TAT_HOST_BUILD
+static void host_preload_kv_set(const char *ns, const char *key, int val)
+{
+    for (int i = 0; i < MAX_HOST_KV; i++) {
+        if (s_host_preload_kv[i].used &&
+            strcmp(s_host_preload_kv[i].ns, ns) == 0 &&
+            strcmp(s_host_preload_kv[i].key, key) == 0) {
+            s_host_preload_kv[i].val = val;
+            return;
+        }
+    }
+    for (int i = 0; i < MAX_HOST_KV; i++) {
+        if (!s_host_preload_kv[i].used) {
+            s_host_preload_kv[i].used = true;
+            snprintf(s_host_preload_kv[i].ns, sizeof(s_host_preload_kv[i].ns), "%s", ns);
+            snprintf(s_host_preload_kv[i].key, sizeof(s_host_preload_kv[i].key), "%s", key);
+            s_host_preload_kv[i].val = val;
+            return;
+        }
+    }
+}
+
+void tat_shim_host_set_tone_cb(tat_host_tone_cb_t cb) { s_host_tone_cb = cb; }
+void tat_shim_host_set_save_cb(tat_host_save_cb_t cb) { s_host_save_cb = cb; }
+void tat_shim_host_preload_kv(const char *ns, const char *key, int val)
+{
+    if (!ns || !key) return;
+    host_preload_kv_set(ns, key, val);
+}
+
 static void host_kv_load(void)
 {
     if (!s.save_file[0]) return;
@@ -883,10 +931,12 @@ static void api_save_set(const char *key, int value)
     if (strcmp(key, "best") == 0) s.best_cached = value;
     api_log("save set %s/%s=%d", ns, key, value);
 #ifdef TAT_HOST_BUILD
+    host_preload_kv_set(ns, key, value);
     for (int i = 0; i < MAX_HOST_KV; i++) {
         if (s.kv[i].used && strcmp(s.kv[i].ns, ns) == 0 && strcmp(s.kv[i].key, key) == 0) {
             s.kv[i].val = value;
             host_kv_store();
+            if (s_host_save_cb) s_host_save_cb(ns, key, value);
             return;
         }
     }
@@ -897,9 +947,11 @@ static void api_save_set(const char *key, int value)
             snprintf(s.kv[i].key, sizeof(s.kv[i].key), "%s", key);
             s.kv[i].val = value;
             host_kv_store();
+            if (s_host_save_cb) s_host_save_cb(ns, key, value);
             return;
         }
     }
+    if (s_host_save_cb) s_host_save_cb(ns, key, value);
 #else
     nvs_handle_t h;
     if (nvs_open(ns, NVS_READWRITE, &h) == ESP_OK) {
@@ -1035,6 +1087,11 @@ bool tat_shim_init(const tat_game_t *game, uint16_t *fb368, tat_scale_mode_t mod
     s.rng_seed = keep_seed;
     s.time_override_us = keep_time;
 #ifdef TAT_HOST_BUILD
+    for (int i = 0; i < MAX_HOST_KV; i++) {
+        if (s_host_preload_kv[i].used) {
+            s.kv[i] = s_host_preload_kv[i];
+        }
+    }
     if (s_host_save_file_cfg[0]) {
         snprintf(s.save_file, sizeof(s.save_file), "%s", s_host_save_file_cfg);
         host_kv_load();
