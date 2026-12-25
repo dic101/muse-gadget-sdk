@@ -1,0 +1,13 @@
+{
+  "id": "maze",
+  "name": "MARBLE MAZE",
+  "author": "Tilt-a-tron",
+  "version": 2,
+  "api_major": 1,
+  "api_minor": 3,
+  "accent": [
+    222,
+    178,
+    112
+  ]
+}

@@ -192,6 +192,7 @@ static bool s_note_listening;   /* a toggled note is recording: keep its face up
 static volatile bool s_face_active = true;
 static volatile bool s_games_active;
 #if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+#include "boards/sp1_maze.h"
 static lv_obj_t *s_games_fwd;
 #endif
 static lv_obj_t *s_face;
@@ -200,6 +201,9 @@ static void update_tileview_swipe(void)
 {
     if (!s_tv) return;
     bool enabled = s_swipe_enabled && !s_touch_talk_down && !s_volume_swiping;
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    enabled = enabled && !sp1_maze_is_open();
+#endif
 #if CONFIG_MUSE_VOICE_NOTE_TOGGLE
     enabled = enabled && !s_note_listening;
 #endif
@@ -223,6 +227,11 @@ static void tile_changed_cb(lv_event_t *e)
 /* From any task: the face tile is the currently visible tile. */
 static bool face_shown(void)
 {
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    if (sp1_maze_is_open()) {
+        return false;   /* Marble Maze covers it: touches belong to the game */
+    }
+#endif
 #if CONFIG_MUSE_APP_VIEW
     if (muse_app_view_tick()) {
         return false;   /* an app covers it: a held touch is the app's, not push-to-talk */
@@ -4147,6 +4156,21 @@ static void sp1_music_cb(lv_event_t *e)
     if (ok != pdPASS) ESP_LOGW("sp1-music", "%s: task create failed", action);
 }
 
+static lv_point_t s_maze_press_pt;
+static void sp1_maze_open_cb(lv_event_t *e)
+{
+    lv_point_t pt = {0, 0};
+    if (s_indev) lv_indev_get_point(s_indev, &pt);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        s_maze_press_pt = pt;
+        return;
+    }
+    int dx = pt.x - s_maze_press_pt.x, dy = pt.y - s_maze_press_pt.y;
+    if (dx > 48 || dx < -48 || dy > 48 || dy < -48) return;
+    ESP_LOGI(TAG, "games page: open Marble Maze");
+    sp1_maze_open();
+}
+
 static void sp1_games_build(void)
 {
     if (!s_games || s_balls_built) return;
@@ -4154,8 +4178,24 @@ static void sp1_games_build(void)
     lv_obj_t *title = lv_label_create(s_games);
     lv_label_set_text(title, "Snowball\ntilt to roll");
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 18);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 16, 16);
+    lv_obj_t *maze_btn = lv_button_create(s_games);
+    lv_obj_add_flag(maze_btn, LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_set_size(maze_btn, 176, 52);
+    lv_obj_set_ext_click_area(maze_btn, 6);
+    lv_obj_align(maze_btn, LV_ALIGN_TOP_RIGHT, -12, 12);
+    lv_obj_set_style_bg_color(maze_btn, lv_color_hex(0x282114), 0);
+    lv_obj_set_style_border_color(maze_btn, lv_color_hex(0xdeb270), 0);
+    lv_obj_set_style_border_width(maze_btn, 2, 0);
+    lv_obj_set_style_radius(maze_btn, 14, 0);
+    lv_obj_add_event_cb(maze_btn, sp1_maze_open_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(maze_btn, sp1_maze_open_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_t *ml = lv_label_create(maze_btn);
+    lv_label_set_text(ml, "Marble Maze");
+    lv_obj_set_style_text_color(ml, lv_color_hex(0xdeb270), 0);
+    lv_obj_remove_flag(ml, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(ml);
     static const uint32_t cols[SP1_BALLS] = {0xffffff,0xdfefff,0xffffff,0xc1272d,0xffffff,0x2e7d46,0xffffff,0xdfefff,0xffffff,0xf4aaa0};
     for (int i = 0; i < SP1_BALLS; i++) {
         float r = 12 + (i % 4) * 5;
@@ -4413,6 +4453,12 @@ static void frame_tick_body(void)
         atomic_store(&s_ask_shown, false);   /* dark: the update card isn't on show, and its presses don't count */
         return;
     }
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    if (sp1_maze_is_open()) {
+        sp1_maze_poll_exit();
+        return;   /* Marble Maze owns the screen until closed */
+    }
+#endif
 #if CONFIG_MUSE_REPLY_NOTIFY
     {
         float flash = muse_state_flash_level();
@@ -4754,6 +4800,11 @@ void muse_ui_set_swipe_enabled(bool enabled)
     update_tileview_swipe();
     s_shown_page = -1;
     s_next_settings_tick = 0;
+}
+
+void muse_ui_refresh_swipe(void)
+{
+    update_tileview_swipe();
 }
 
 #if CONFIG_MUSE_APP_VIEW

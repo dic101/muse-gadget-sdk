@@ -72,6 +72,8 @@ bool muse_ui_run_in_lvgl(void (*fn)(const char *arg), const char *arg);
 void muse_ui_show_face(void);
 /* Settings sub-pages turn off the tile swipe so they can use horizontal gestures. */
 void muse_ui_set_swipe_enabled(bool enabled);
+/* Re-evaluate tileview swipe lock (e.g. when a fullscreen overlay opens/closes). */
+void muse_ui_refresh_swipe(void);
 /* Temporarily applies a brightness while a slider is dragged. */
 void muse_ui_preview_brightness(int pct);
 /* Whether this screen's replies follow the Text size setting: a bigger

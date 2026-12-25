@@ -1,0 +1,24 @@
+# Tilt-a-tron Marble Maze Vendoring Provenance
+
+- **Upstream repo:** https://github.com/PartiallyFrozen/tilt-a-tron (MIT License)
+- **Pinned commit:** `e859d481604b86eeb40def6be552b4338ed0f21e`
+- **Vendored date:** 2026-12-25 (`dic101/puck-lab#18`)
+- **Copyright:** Copyright (c) 2026 PartiallyFrozen (see `../LICENSE`)
+
+## Files vendored verbatim
+- `LICENSE` <- `LICENSE`
+- `include/tat/tat_api.h` <- `components/tat_api/include/tat/tat_api.h`
+- `vendor/maze/game.json` <- `games/maze/game.json`
+- `vendor/maze/icon.png` <- `games/maze/icon.png` (210x210 RGBA PNG, kept for provenance; not embedded)
+- `vendor/maze/assets/ball.png` <- `games/maze/assets/ball.png` (16x16 RGBA PNG, embedded)
+- `vendor/maze/assets/flag.png` <- `games/maze/assets/flag.png` (12x12 RGBA PNG, embedded)
+
+## Local modifications
+- `vendor/maze/maze.c` <- `games/maze/maze.c`:
+  - **One change only** in `begin_play()`: captures `g.tilt_nx = in->tilt.ax; g.tilt_ny = in->tilt.ay;` from `T->input()` on tap-to-start, per `dic101/puck-lab#18` and Amendment #3 ("tap sets neutral pose"). The pause menu's `LEVEL` row still toggles between `CUSTOM` and `FLAT`. Every other line matches upstream `e859d481`.
+
+## Porting layer (written for P1 / Muse Gadget SDK)
+- `tat_font5x7.c` — classic 5x7 ASCII bitmap font matching upstream `font5x7.cpp`.
+- `tat_png.h` / `tat_png.c` — minimal 8-bit PNG decoder (ESP32 ROM `miniz.h` on target; `-lz` on host).
+- `tat_shim.h` / `tat_shim.c` — minimal `tat_api_t` shim (canvas/sprites, circular 368x368 letterbox presenter, virtual 466x466 touch inverse-map + gestures, pause menu, NVS `tat_maze` saves, single named IMU calibration constant, ES8311 tone stub).
+- `../sp1_maze.h` / `../sp1_maze.c` — LVGL overlay, top/bottom 40px HUD bars, ~60 Hz timer, and button/sleep coordination.

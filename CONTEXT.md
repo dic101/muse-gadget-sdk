@@ -2,14 +2,34 @@
 
 ## What
 - Fork branch of `dic101/muse-gadget-sdk` (upstream `facebookincubator/muse-gadget-sdk`),
-  `dic101/identity-slice-4-p1-athlete-select`, based on `sp1-counting` @ `e2faef31076b`.
+  `dic101/p1-marble-maze-spike`, branched off `dic101/identity-slice-4-p1-athlete-select` @
+  `707b479f6a01`.
 - P1/SP1 Waveshare ESP32-S3-Touch-AMOLED-1.8 firmware: trampoline bounce counting,
-  workout overlay, Matty voice, and Mini athlete identity.
+  workout overlay, Matty voice, Mini athlete identity, and Marble Maze spike (`puck-lab#18`).
 
-## Now (2026-12-15, late evening)
-- ChowGym #104 on this branch; **P1 flashed** with the #112 fixes plus the swipe-back /
-  blemish follow-ups (`muse-gadget.bin` sha256
-  `b318d63d95b213d4b98258c071fa518bc608d56ac46747712d52152b901c6a83`, size 0x261000):
+## Now (2026-12-25)
+- **Marble Maze spike (`dic101/puck-lab#18`) — built, NOT flashed** (Dave's hardware gate
+  after Vermont):
+  - Vendored `games/maze/` + `tat_api.h` from `PartiallyFrozen/tilt-a-tron` @
+    `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT license preserved; `PROVENANCE.md` added).
+    Single commented local change in `maze.c` `begin_play()` captures neutral tilt pose on
+    tap-to-start (Amendment #3).
+  - Minimal pure-C `tat_api` shim (`esp32/components/muse/boards/tat_maze/`): `233x233` canvas
+    scaled `368/233` (~1.58x) into a `368x368` circular playfield (`y=40..407`) between 40px
+    top/bottom HUD bars; ROM `miniz.h` PNG decoder; virtual 466-space touch inverse-mapping &
+    gestures; upstream pause menu layout; isolated NVS namespace `tat_maze`; single named IMU
+    calibration constant `TAT_IMU_CAL_WAVESHARE_S3_18`; `api_tone()` stubbed (protects
+    ES8311/Muse voice arbitration).
+  - Entry from existing Games page top-right button ("Marble Maze") next to Snowball; no new
+    pager page or dot count change. Pager swipes disabled in game; BOOT exits (no PTT while
+    playing, restored on exit); PWR click = secondary action (closes pause menu), PWR hold
+    unchanged; rolling ball keeps screen awake.
+  - Static buffers (`maze`, `tat_shim`, `sp1_maze`) placed in `.ext_ram.bss` (PSRAM) via
+    `linker.lf` under `SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y`. Internal static DRAM delta:
+    **+16 B** (`181,969 -> 181,985 B`). Zero edits to counting, BLE/ChowGym, or voice paths.
+  - Built with ESP-IDF v6.0.3: `muse-gadget.bin` `2,560,000 B` (`0x271000`, 39% / `1,634,304 B`
+    free in 4 MiB `ota_0`), sha256 `aa5a7b89120feec7adf9f08bb1e6efea103c5346a22c80ff4f51fb93c42384c2`.
+  - Prior P1 flashed firmware remains `707b479f` (sha256 `b318d63d...`, ChowGym #104):
   - **Home pager:** games <- ChowGym card - home -> Settings (4 page dots). ChowGym title
     card shows the **ChowGym app icon** (`chowgym_icon.c`, 60x60) and "Trampoline - Atlanta
     Skyline"; big "Tap to open" card opens the picker.
@@ -50,9 +70,12 @@
     course labels, ChowGym icon.
 
 ## Next
-- Dave device gate on the new flow and build (`b318d63d`): picker (back keeps chosen athlete)
-  -> PIN (bigger Cancel/Del/0, swipe down back) -> Start (Start; swipe down back) ->
-  workout (Pause/Resume/Stop; swipe down ends workout and shows Start for the same athlete);
-  Guest; offline queue flush exactly once; 399-jump finished climb PB under the selected
-  athlete. If a button still misses, capture the `sp1:` touch-down / pin key coordinates.
+- **Dave post-Vermont hardware gate for Marble Maze (`puck-lab#18`):** flash `dic101/p1-marble-maze-spike`,
+  verify tilt directions (`TAT_IMU_CAL_WAVESHARE_S3_18`), tap-to-start neutral pose, HUD PAUSE/EXIT,
+  BOOT exit & PTT restore, trampoline counting, and BLE/ChowGym sync.
+- Dave device gate on ChowGym #104 (`707b479f` / `b318d63d`, currently flashed on P1): picker
+  (back keeps chosen athlete) -> PIN (bigger Cancel/Del/0, swipe down back) -> Start (Start;
+  swipe down back) -> workout (Pause/Resume/Stop; swipe down ends workout and shows Start for
+  the same athlete); Guest; offline queue flush exactly once; 399-jump finished climb PB under
+  the selected athlete.
 - Puck-lab #17 (follow-up): title cards for Settings/Snowballs and pager dots throughout.

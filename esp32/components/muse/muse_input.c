@@ -117,6 +117,9 @@
 #if CONFIG_MUSE_WATCHER_CAMERA
 #include "boards/watcher_camera.h"
 #endif
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+#include "boards/sp1_maze.h"
+#endif
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 #include "cJSON.h"
 #include "esp_timer.h"
@@ -621,6 +624,13 @@ static void aux_button(bool pressed, bool edge)
                 muse_state_set_caption("%s", saved_caption);
             }
         } else {
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+            if (sp1_maze_is_open()) {
+                sp1_maze_pwr_click();   /* PWR click = secondary action in game (puck-lab#18) */
+                muse_state_poke();
+                return;
+            }
+#endif
             sleep_in = DOUBLE_TICKS;
         }
     }
@@ -1039,6 +1049,9 @@ static void check_sleep(void)
         return;
     }
     if (muse_voice_in_call()) return;
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    if (sp1_maze_keep_awake()) return;   /* rolling ball keeps the screen lit (puck-lab#18) */
+#endif
     /* On USB the screen times out as on battery (no
      * USB keep-alive); only Sleep when charged: Never holds a lit
      * one, below. The mic captures for someone: the ring stays in sight. */
@@ -1788,6 +1801,21 @@ static void input_task(void *arg)
          * A toggled voice note that's recording keeps the talk key: its next press stops it. */
         unsigned keep = NOTE_TOGGLED() ? ev & (MUSE_BTN_TALK_PRESS | MUSE_BTN_TALK_RELEASE) : 0;
         ev = muse_app_view_buttons(ev & ~keep) | keep;
+#endif
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+        {
+            /* In Marble Maze, BOOT exits the game instead of triggering PTT (puck-lab#18). */
+            static bool s_maze_swallow_talk_release;
+            if (sp1_maze_is_open() && (ev & MUSE_BTN_TALK_PRESS)) {
+                sp1_maze_request_exit();
+                muse_state_poke();
+                s_maze_swallow_talk_release = true;
+                ev &= ~(MUSE_BTN_TALK_PRESS | MUSE_BTN_TALK_RELEASE);
+            } else if (s_maze_swallow_talk_release && (ev & MUSE_BTN_TALK_RELEASE)) {
+                s_maze_swallow_talk_release = false;
+                ev &= ~MUSE_BTN_TALK_RELEASE;
+            }
+        }
 #endif
         if (ev & (MUSE_BTN_TALK_PRESS | MUSE_BTN_TALK_RELEASE)) {
             ESP_LOGI(TAG, "talk key:%s%s", ev & MUSE_BTN_TALK_PRESS ? " press" : "",
