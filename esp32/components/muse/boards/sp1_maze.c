@@ -131,9 +131,9 @@ static void maze_tick_cb(lv_timer_t *t)
     if (s_playfield) lv_obj_invalidate(s_playfield);
 }
 
-void sp1_maze_open(void)
+static void sp1_tat_open(const tat_game_t *game)
 {
-    if (atomic_load(&s_open)) return;
+    if (!game || atomic_load(&s_open)) return;
 
     size_t fb_bytes = (size_t)TAT_PLAYFIELD_PX * TAT_PLAYFIELD_PX * sizeof(uint16_t);
     s_fb = (uint16_t *)heap_caps_malloc(fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -142,8 +142,8 @@ void sp1_maze_open(void)
         return;
     }
 
-    if (!tat_shim_init(s_fb, TAT_SCALE_233_TO_368)) {
-        ESP_LOGE(TAG, "tat_shim_init failed");
+    if (!tat_shim_init(game, s_fb, TAT_SCALE_233_TO_368)) {
+        ESP_LOGE(TAG, "tat_shim_init(%s) failed", game->id ? game->id : "?");
         heap_caps_free(s_fb);
         s_fb = NULL;
         return;
@@ -195,9 +195,9 @@ void sp1_maze_open(void)
     lv_obj_center(s_pause_lbl);
 
     lv_obj_t *title = lv_label_create(top);
-    lv_label_set_text(title, "MARBLE MAZE");
+    lv_label_set_text(title, game->name ? game->name : "GAME");
     lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(title, lv_color_hex(0xdeb270), 0);
+    lv_obj_set_style_text_color(title, lv_color_make(game->accent_r, game->accent_g, game->accent_b), 0);
     lv_obj_remove_flag(title, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_align(title, LV_ALIGN_CENTER, 0, 0);
 
@@ -278,9 +278,13 @@ void sp1_maze_open(void)
     /* Draw initial frame immediately. */
     tat_shim_step(1.0f / 60.0f);
     s_timer = lv_timer_create(maze_tick_cb, 16, NULL);
-    ESP_LOGI(TAG, "opened (fb=%u B PSRAM, canvas=%dx%d)",
-             (unsigned)fb_bytes, tat_shim_canvas_width(), tat_shim_canvas_width());
+    ESP_LOGI(TAG, "opened %s (fb=%u B PSRAM, canvas=%dx%d)",
+             game->id ? game->id : "?", (unsigned)fb_bytes,
+             tat_shim_canvas_width(), tat_shim_canvas_width());
 }
+
+void sp1_maze_open(void)    { sp1_tat_open(&tat_game_maze); }
+void sp1_pindrop_open(void) { sp1_tat_open(&tat_game_pindrop); }
 
 void sp1_maze_close(void)
 {

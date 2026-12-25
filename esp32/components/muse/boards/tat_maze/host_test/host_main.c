@@ -557,7 +557,7 @@ int main(int argc, char **argv)
     /* ---- Screenshot: Option B (184x184 exact 2x) for comparison ---- */
     tat_shim_set_seed(seed);
     tat_shim_set_time_us(g_sim_us);
-    if (!tat_shim_init(fb, TAT_SCALE_184_EXACT_2X)) {
+    if (!tat_shim_init(&tat_game_maze, fb, TAT_SCALE_184_EXACT_2X)) {
         fprintf(stderr, "FAIL: init Option B\n");
         return 1;
     }
@@ -572,7 +572,7 @@ int main(int argc, char **argv)
     tat_shim_set_seed(seed);
     g_sim_us = 2000000LL;
     tat_shim_set_time_us(g_sim_us);
-    if (!tat_shim_init(fb, TAT_SCALE_233_TO_368)) {
+    if (!tat_shim_init(&tat_game_maze, fb, TAT_SCALE_233_TO_368)) {
         fprintf(stderr, "FAIL: init Option A\n");
         return 1;
     }
@@ -674,7 +674,7 @@ int main(int argc, char **argv)
     tat_shim_set_seed(seed);
     g_sim_us = 3000000LL;
     tat_shim_set_time_us(g_sim_us);
-    if (!tat_shim_init(fb, TAT_SCALE_233_TO_368)) return 1;
+    if (!tat_shim_init(&tat_game_maze, fb, TAT_SCALE_233_TO_368)) return 1;
     step_n(2, 1.0f / 60.0f);
     tat_shim_set_tilt_g(0.0f, 0.0f, 1.0f);
     do_tap(TAT_PANEL_W / 2, TAT_PANEL_H / 2);
@@ -740,7 +740,7 @@ int main(int argc, char **argv)
     tat_shim_set_seed(seed);
     g_sim_us = 4000000LL;
     tat_shim_set_time_us(g_sim_us);
-    if (!tat_shim_init(fb, TAT_SCALE_233_TO_368)) return 1;
+    if (!tat_shim_init(&tat_game_maze, fb, TAT_SCALE_233_TO_368)) return 1;
     step_n(2, 1.0f / 60.0f);
     tat_shim_set_tilt_g(0.0f, 0.0f, 1.0f);
     do_tap(TAT_PANEL_W / 2, TAT_PANEL_H / 2);

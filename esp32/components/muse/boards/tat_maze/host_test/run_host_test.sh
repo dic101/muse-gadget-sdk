@@ -4,7 +4,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT_DIR="${1:-$SCRIPT_DIR/out}"
 SEED="${2:-42}"
 mkdir -p "$OUT_DIR"
-cc -O2 -Wall -Wextra -DTAT_HOST_BUILD \
+cc -O2 -Wall -Wextra -DTAT_HOST_BUILD -Dtat_game=tat_game_maze \
     -I"$SCRIPT_DIR/../include" -I"$SCRIPT_DIR/.." \
     "$SCRIPT_DIR/host_main.c" \
     "$SCRIPT_DIR/../tat_shim.c" \

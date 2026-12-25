@@ -250,13 +250,20 @@ if(CONFIG_MUSE_ENABLED)
             "boards/sp1_identity.c" "boards/sp1_ble_scanner.c" "boards/sp1_display.c" "boards/sp1_sd.c"
             "boards/chowgym_icon.c"
             "boards/sp1_maze.c" "boards/tat_maze/tat_shim.c" "boards/tat_maze/tat_font5x7.c"
-            "boards/tat_maze/tat_png.c" "boards/tat_maze/vendor/maze/maze.c")
+            "boards/tat_maze/tat_png.c" "boards/tat_maze/vendor/maze/maze.c"
+            "boards/tat_maze/vendor/pindrop/pindrop.c")
         list(APPEND embed "boards/tat_maze/vendor/maze/assets/ball.png"
             "boards/tat_maze/vendor/maze/assets/flag.png")
         set_source_files_properties(
+            "boards/sp1_maze.c"
             "boards/tat_maze/tat_shim.c"
-            "boards/tat_maze/vendor/maze/maze.c"
             PROPERTIES COMPILE_OPTIONS "-I${COMPONENT_DIR}/boards/tat_maze/include")
+        set_source_files_properties(
+            "boards/tat_maze/vendor/maze/maze.c"
+            PROPERTIES COMPILE_OPTIONS "-I${COMPONENT_DIR}/boards/tat_maze/include;-Dtat_game=tat_game_maze")
+        set_source_files_properties(
+            "boards/tat_maze/vendor/pindrop/pindrop.c"
+            PROPERTIES COMPILE_OPTIONS "-I${COMPONENT_DIR}/boards/tat_maze/include;-Dtat_game=tat_game_pindrop")
     elseif(CONFIG_MUSE_BOARD_WAVESHARE_C6_206)
         list(APPEND srcs "boards/board_waveshare_c6_206.c")
     elseif(CONFIG_MUSE_BOARD_SENSECAP_WATCHER)

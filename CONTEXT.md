@@ -2,14 +2,29 @@
 
 ## What
 - Fork branch of `dic101/muse-gadget-sdk` (upstream `facebookincubator/muse-gadget-sdk`),
-  `dic101/p1-marble-maze-spike`, branched off `dic101/identity-slice-4-p1-athlete-select` @
-  `707b479f6a01`.
+  `dic101/p1-pindrop`, branched off `dic101/p1-marble-maze-spike` @ `e5a00373cee9`
+  (which branches off `dic101/identity-slice-4-p1-athlete-select` @ `707b479f6a01`).
 - P1/SP1 Waveshare ESP32-S3-Touch-AMOLED-1.8 firmware: trampoline bounce counting,
-  workout overlay, Matty voice, Mini athlete identity, and Marble Maze spike (`puck-lab#18`).
+  workout overlay, Matty voice, Mini athlete identity, Marble Maze (`puck-lab#18`),
+  and Pin Drop (`puck-lab#19`).
 
 ## Now (2026-12-25)
-- **Marble Maze spike (`dic101/puck-lab#18`) — built, NOT flashed** (Dave's hardware gate
-  after Vermont):
+- **Pin Drop (`dic101/puck-lab#19`) — built, NOT flashed** (Dave's hardware gate):
+  - Vendored `games/pindrop/{pindrop.c,game.json,icon.png}` verbatim from
+    `PartiallyFrozen/tilt-a-tron` @ `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT, zero
+    local changes to `pindrop.c`; compiled with `-Dtat_game=tat_game_pindrop`).
+  - Generalized `#18` `tat_shim` minimally: `tat_shim_init(const tat_game_t *game, ...)`,
+    per-game NVS namespaces `tat_maze` / `tat_pindrop` (with read/write logging + host
+    disk-backed KV save file), and `redraw()` hook on HUD menu resume so dirty-drawn games
+    repaint cleanly. Reuses `#18` Option A (`233x233 -> 368x368`) and
+    `TAT_IMU_CAL_WAVESHARE_S3_18`.
+  - Games page now shows side-by-side **Marble Maze** and **Pin Drop** buttons (`168x52`
+    each) above Snowball; no new pager page or dot change. `muse_input.c`, counting,
+    BLE/ChowGym, and voice untouched.
+  - ESP-IDF v6.0.3 build: `muse-gadget.bin` `2,560,000 B` (`0x271000`, 39% `ota_0` free),
+    sha256 `16735037264a1bd01b51d8288d222ed7d6ad3e87cbccc182160c220e3efcda96`;
+    static DIRAM delta **`0 B`** vs `#18` (`181,985 B`), `.ext_ram.bss` `+640 B`.
+- **Marble Maze spike (`dic101/puck-lab#18`, `e5a00373`) — built, NOT flashed** (ancestor):
   - Vendored `games/maze/` + `tat_api.h` from `PartiallyFrozen/tilt-a-tron` @
     `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT license preserved; `PROVENANCE.md` added).
     Single commented local change in `maze.c` `begin_play()` captures neutral tilt pose on
@@ -70,9 +85,10 @@
     course labels, ChowGym icon.
 
 ## Next
-- **Dave post-Vermont hardware gate for Marble Maze (`puck-lab#18`):** flash `dic101/p1-marble-maze-spike`,
-  verify tilt directions (`TAT_IMU_CAL_WAVESHARE_S3_18`), tap-to-start neutral pose, HUD PAUSE/EXIT,
-  BOOT exit & PTT restore, trampoline counting, and BLE/ChowGym sync.
+- **Echo (`dic101/puck-lab#20`):** branch off `#19`'s landed SHA on `dic101/p1-pindrop`.
+- **Dave post-Vermont hardware gate (`#18` + `#19`):** flash `dic101/p1-pindrop`, verify
+  both Marble Maze and Pin Drop (tilt axes, rim loss, hole sink, HUD PAUSE/EXIT, save
+  persistence across exit/re-enter, BOOT exit & PTT restore, trampoline counting, BLE/ChowGym).
 - Dave device gate on ChowGym #104 (`707b479f` / `b318d63d`, currently flashed on P1): picker
   (back keeps chosen athlete) -> PIN (bigger Cancel/Del/0, swipe down back) -> Start (Start;
   swipe down back) -> workout (Pause/Resume/Stop; swipe down ends workout and shows Start for

@@ -72,6 +72,7 @@ typedef struct {
 
 static struct {
     uint16_t *fb;
+    const tat_game_t *game;
     tat_scale_mode_t mode;
     uint16_t x_lut[TAT_PLAYFIELD_PX];
     uint16_t y_lut[TAT_PLAYFIELD_PX];
@@ -106,7 +107,8 @@ static struct {
     bool begun;
     bool active;
 #ifdef TAT_HOST_BUILD
-    struct { char key[16]; int val; bool used; } kv[MAX_HOST_KV];
+    struct { char ns[16]; char key[16]; int val; bool used; } kv[MAX_HOST_KV];
+    char save_file[256];
 #endif
 } s;
 
@@ -260,7 +262,7 @@ static void api_log(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
-    shim_log_line("tat_maze", line);
+    shim_log_line(s.game && s.game->id ? s.game->id : "tat", line);
 }
 
 static int64_t api_now_us(void)
@@ -681,8 +683,14 @@ static tat_color_t api_ui_color(int which)
     }
 }
 
-static void api_menu_open(void)       { s.menu_open = true; s.menu_dirty = true; }
-static void api_menu_close(void)      { s.menu_open = false; s.menu_dirty = true; }
+static void api_menu_open(void) { s.menu_open = true; s.menu_dirty = true; }
+static void api_menu_close(void)
+{
+    bool was_open = s.menu_open;
+    s.menu_open = false;
+    s.menu_dirty = true;
+    if (was_open && s.game && s.game->redraw) s.game->redraw();
+}
 static bool api_menu_is_open(void)    { return s.menu_open; }
 static void api_menu_invalidate(void) { s.menu_dirty = true; }
 
@@ -790,24 +798,74 @@ static void api_tone(const tat_tone_t *t)
 
 static int api_volume(void) { return s.volume; }
 
-/* ---------------------------------------------------------------- saves (isolated NVS namespace "tat_maze") */
+/* ---------------------------------------------------------------- saves (isolated NVS namespace "tat_<game_id>") */
+
+static void save_namespace(char out[16])
+{
+    snprintf(out, 16, "tat_%s", (s.game && s.game->id) ? s.game->id : "game");
+}
+
+#ifdef TAT_HOST_BUILD
+static void host_kv_load(void)
+{
+    if (!s.save_file[0]) return;
+    FILE *f = fopen(s.save_file, "r");
+    if (!f) return;
+    char line[96];
+    while (fgets(line, sizeof(line), f)) {
+        char ns[16], key[16];
+        int val = 0;
+        if (sscanf(line, "%15[^:]:%15[^=]=%d", ns, key, &val) == 3) {
+            for (int i = 0; i < MAX_HOST_KV; i++) {
+                if (!s.kv[i].used || (strcmp(s.kv[i].ns, ns) == 0 && strcmp(s.kv[i].key, key) == 0)) {
+                    s.kv[i].used = true;
+                    snprintf(s.kv[i].ns, sizeof(s.kv[i].ns), "%s", ns);
+                    snprintf(s.kv[i].key, sizeof(s.kv[i].key), "%s", key);
+                    s.kv[i].val = val;
+                    break;
+                }
+            }
+        }
+    }
+    fclose(f);
+}
+
+static void host_kv_store(void)
+{
+    if (!s.save_file[0]) return;
+    FILE *f = fopen(s.save_file, "w");
+    if (!f) return;
+    for (int i = 0; i < MAX_HOST_KV; i++) {
+        if (s.kv[i].used) fprintf(f, "%s:%s=%d\n", s.kv[i].ns, s.kv[i].key, s.kv[i].val);
+    }
+    fclose(f);
+}
+#endif
 
 static void api_save_get(const char *key, int *value, int limit)
 {
     if (!key || !value) return;
+    char ns[16];
+    save_namespace(ns);
 #ifdef TAT_HOST_BUILD
     for (int i = 0; i < MAX_HOST_KV; i++) {
-        if (s.kv[i].used && strcmp(s.kv[i].key, key) == 0) {
-            if (limit <= 0 || (s.kv[i].val >= 0 && s.kv[i].val < limit)) *value = s.kv[i].val;
+        if (s.kv[i].used && strcmp(s.kv[i].ns, ns) == 0 && strcmp(s.kv[i].key, key) == 0) {
+            if (limit <= 0 || (s.kv[i].val >= 0 && s.kv[i].val < limit)) {
+                *value = s.kv[i].val;
+                api_log("save load %s/%s=%d", ns, key, *value);
+            }
             break;
         }
     }
 #else
     nvs_handle_t h;
-    if (nvs_open("tat_maze", NVS_READONLY, &h) == ESP_OK) {
+    if (nvs_open(ns, NVS_READONLY, &h) == ESP_OK) {
         int32_t v = 0;
         if (nvs_get_i32(h, key, &v) == ESP_OK) {
-            if (limit <= 0 || (v >= 0 && v < limit)) *value = (int)v;
+            if (limit <= 0 || (v >= 0 && v < limit)) {
+                *value = (int)v;
+                api_log("save load %s/%s=%d", ns, key, *value);
+            }
         }
         nvs_close(h);
     }
@@ -818,25 +876,31 @@ static void api_save_get(const char *key, int *value, int limit)
 static void api_save_set(const char *key, int value)
 {
     if (!key) return;
+    char ns[16];
+    save_namespace(ns);
     if (strcmp(key, "best") == 0) s.best_cached = value;
+    api_log("save set %s/%s=%d", ns, key, value);
 #ifdef TAT_HOST_BUILD
     for (int i = 0; i < MAX_HOST_KV; i++) {
-        if (s.kv[i].used && strcmp(s.kv[i].key, key) == 0) {
+        if (s.kv[i].used && strcmp(s.kv[i].ns, ns) == 0 && strcmp(s.kv[i].key, key) == 0) {
             s.kv[i].val = value;
+            host_kv_store();
             return;
         }
     }
     for (int i = 0; i < MAX_HOST_KV; i++) {
         if (!s.kv[i].used) {
             s.kv[i].used = true;
+            snprintf(s.kv[i].ns, sizeof(s.kv[i].ns), "%s", ns);
             snprintf(s.kv[i].key, sizeof(s.kv[i].key), "%s", key);
             s.kv[i].val = value;
+            host_kv_store();
             return;
         }
     }
 #else
     nvs_handle_t h;
-    if (nvs_open("tat_maze", NVS_READWRITE, &h) == ESP_OK) {
+    if (nvs_open(ns, NVS_READWRITE, &h) == ESP_OK) {
         if (nvs_set_i32(h, key, (int32_t)value) == ESP_OK) {
             nvs_commit(h);
         }
@@ -849,22 +913,24 @@ static void api_save_set(const char *key, int value)
 
 static const void *api_asset(const char *name, size_t *len)
 {
-    if (!name) {
+    if (!name || !s.game || !s.game->assets || s.game->asset_count <= 0) {
         if (len) *len = 0;
         return NULL;
     }
 #ifdef TAT_HOST_BUILD
-    for (int i = 0; i < 2; i++) {
-        if (s_host_assets[i].name && strcmp(s_host_assets[i].name, name) == 0) {
-            if (len) *len = (size_t)(s_host_assets[i].end - s_host_assets[i].data);
-            return s_host_assets[i].data;
+    if (s.game->id && strcmp(s.game->id, "maze") == 0) {
+        for (int i = 0; i < 2; i++) {
+            if (s_host_assets[i].name && strcmp(s_host_assets[i].name, name) == 0) {
+                if (len) *len = (size_t)(s_host_assets[i].end - s_host_assets[i].data);
+                return s_host_assets[i].data;
+            }
         }
     }
 #else
-    for (int i = 0; i < 2; i++) {
-        if (strcmp(tat_assets[i].name, name) == 0) {
-            if (len) *len = (size_t)(tat_assets[i].end - tat_assets[i].data);
-            return tat_assets[i].data;
+    for (int i = 0; i < s.game->asset_count; i++) {
+        if (strcmp(s.game->assets[i].name, name) == 0) {
+            if (len) *len = (size_t)(s.game->assets[i].end - s.game->assets[i].data);
+            return s.game->assets[i].data;
         }
     }
 #endif
@@ -945,33 +1011,44 @@ static const tat_api_t s_api = {
 
 /* ---------------------------------------------------------------- public shim API */
 
-bool tat_shim_init(uint16_t *fb368, tat_scale_mode_t mode)
+#ifdef TAT_HOST_BUILD
+static char s_host_save_file_cfg[256];
+void tat_shim_host_set_save_file(const char *path)
 {
-    if (!fb368) return false;
+    snprintf(s_host_save_file_cfg, sizeof(s_host_save_file_cfg), "%s", path ? path : "");
+}
+#endif
+
+bool tat_shim_init(const tat_game_t *game, uint16_t *fb368, tat_scale_mode_t mode)
+{
+    if (!game || !fb368) return false;
     uint32_t keep_seed = s.rng_seed;
     int64_t keep_time = s.time_override_us;
-#ifdef TAT_HOST_BUILD
-    /* Preserve host KV across runs only if not first init? Keep clean per init except best?
-     * Reset cleanly except keep_seed/keep_time so repeated host runs are deterministic. */
-#endif
     memset(&s, 0, sizeof(s));
+    s.game = game;
     s.fb = fb368;
     s.mode = mode;
     s.volume = 2;
     s.best_cached = 1;
     s.rng_seed = keep_seed;
     s.time_override_us = keep_time;
+#ifdef TAT_HOST_BUILD
+    if (s_host_save_file_cfg[0]) {
+        snprintf(s.save_file, sizeof(s.save_file), "%s", s_host_save_file_cfg);
+        host_kv_load();
+    }
+#endif
     memset(fb368, 0, (size_t)TAT_PLAYFIELD_PX * TAT_PLAYFIELD_PX * sizeof(uint16_t));
 
-    if (tat_game.magic != TAT_GAME_MAGIC ||
-        tat_game.api_major != TAT_API_MAJOR ||
-        tat_game.api_minor > TAT_API_MINOR) {
+    if (game->magic != TAT_GAME_MAGIC ||
+        game->api_major != TAT_API_MAJOR ||
+        game->api_minor > TAT_API_MINOR) {
         api_log("tat_game descriptor mismatch");
         return false;
     }
-    if (tat_game.begin) tat_game.begin(&s_api);
+    if (game->begin) game->begin(&s_api);
     s.begun = true;
-    if (tat_game.enter) tat_game.enter();
+    if (game->enter) game->enter();
     s.active = true;
     return true;
 }
@@ -1084,17 +1161,17 @@ static void latch_frame_input(void)
 
 void tat_shim_step(float dt)
 {
-    if (!s.active) return;
+    if (!s.active || !s.game) return;
     latch_frame_input();
-    if (tat_game.update) tat_game.update(dt);
-    if (tat_game.draw) tat_game.draw();
+    if (s.game->update) s.game->update(dt);
+    if (s.game->draw) s.game->draw();
 }
 
 void tat_shim_shutdown(void)
 {
-    if (!s.begun && !s.active) return;
-    if (tat_game.leave) tat_game.leave();
-    if (tat_game.unload) tat_game.unload();
+    if ((!s.begun && !s.active) || !s.game) return;
+    if (s.game->leave) s.game->leave();
+    if (s.game->unload) s.game->unload();
     for (int i = 0; i < MAX_SHEETS; i++) {
         if (s.sheets[i]) {
             shim_psram_free(s.sheets[i]->px);
@@ -1124,8 +1201,14 @@ void tat_shim_shutdown(void)
 
 bool tat_shim_exit_requested(void) { return s.exit_requested; }
 bool tat_shim_menu_is_open(void)   { return s.menu_open; }
-void tat_shim_menu_toggle(void)    { s.menu_open = !s.menu_open; s.menu_dirty = true; }
-bool tat_shim_keep_awake(void)     { return (s.active && tat_game.keep_awake) ? tat_game.keep_awake() : false; }
+void tat_shim_menu_toggle(void)
+{
+    bool was_open = s.menu_open;
+    s.menu_open = !s.menu_open;
+    s.menu_dirty = true;
+    if (was_open && s.game && s.game->redraw) s.game->redraw();
+}
+bool tat_shim_keep_awake(void)     { return (s.active && s.game && s.game->keep_awake) ? s.game->keep_awake() : false; }
 int  tat_shim_best(void)           { return s.best_cached; }
 uint32_t tat_shim_tone_count(void) { return s.tone_count; }
 uint32_t tat_shim_hud_ignored_count(void) { return s.hud_ignored; }

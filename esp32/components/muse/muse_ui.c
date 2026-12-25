@@ -4157,6 +4157,7 @@ static void sp1_music_cb(lv_event_t *e)
 }
 
 static lv_point_t s_maze_press_pt;
+static lv_point_t s_pindrop_press_pt;
 static void sp1_maze_open_cb(lv_event_t *e)
 {
     lv_point_t pt = {0, 0};
@@ -4171,20 +4172,34 @@ static void sp1_maze_open_cb(lv_event_t *e)
     sp1_maze_open();
 }
 
+static void sp1_pindrop_open_cb(lv_event_t *e)
+{
+    lv_point_t pt = {0, 0};
+    if (s_indev) lv_indev_get_point(s_indev, &pt);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        s_pindrop_press_pt = pt;
+        return;
+    }
+    int dx = pt.x - s_pindrop_press_pt.x, dy = pt.y - s_pindrop_press_pt.y;
+    if (dx > 48 || dx < -48 || dy > 48 || dy < -48) return;
+    ESP_LOGI(TAG, "games page: open Pin Drop");
+    sp1_pindrop_open();
+}
+
 static void sp1_games_build(void)
 {
     if (!s_games || s_balls_built) return;
     s_balls_built = true;
     lv_obj_t *title = lv_label_create(s_games);
-    lv_label_set_text(title, "Snowball\ntilt to roll");
+    lv_label_set_text(title, "Games - Snowball (tilt)");
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 16, 16);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
     lv_obj_t *maze_btn = lv_button_create(s_games);
     lv_obj_add_flag(maze_btn, LV_OBJ_FLAG_PRESS_LOCK);
-    lv_obj_set_size(maze_btn, 176, 52);
+    lv_obj_set_size(maze_btn, 168, 52);
     lv_obj_set_ext_click_area(maze_btn, 6);
-    lv_obj_align(maze_btn, LV_ALIGN_TOP_RIGHT, -12, 12);
+    lv_obj_align(maze_btn, LV_ALIGN_TOP_LEFT, 12, 36);
     lv_obj_set_style_bg_color(maze_btn, lv_color_hex(0x282114), 0);
     lv_obj_set_style_border_color(maze_btn, lv_color_hex(0xdeb270), 0);
     lv_obj_set_style_border_width(maze_btn, 2, 0);
@@ -4196,12 +4211,28 @@ static void sp1_games_build(void)
     lv_obj_set_style_text_color(ml, lv_color_hex(0xdeb270), 0);
     lv_obj_remove_flag(ml, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_center(ml);
+    lv_obj_t *pd_btn = lv_button_create(s_games);
+    lv_obj_add_flag(pd_btn, LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_set_size(pd_btn, 168, 52);
+    lv_obj_set_ext_click_area(pd_btn, 6);
+    lv_obj_align(pd_btn, LV_ALIGN_TOP_RIGHT, -12, 36);
+    lv_obj_set_style_bg_color(pd_btn, lv_color_hex(0x2b141a), 0);
+    lv_obj_set_style_border_color(pd_btn, lv_color_hex(0xe43e60), 0);
+    lv_obj_set_style_border_width(pd_btn, 2, 0);
+    lv_obj_set_style_radius(pd_btn, 14, 0);
+    lv_obj_add_event_cb(pd_btn, sp1_pindrop_open_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(pd_btn, sp1_pindrop_open_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_t *pl = lv_label_create(pd_btn);
+    lv_label_set_text(pl, "Pin Drop");
+    lv_obj_set_style_text_color(pl, lv_color_hex(0xe43e60), 0);
+    lv_obj_remove_flag(pl, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(pl);
     static const uint32_t cols[SP1_BALLS] = {0xffffff,0xdfefff,0xffffff,0xc1272d,0xffffff,0x2e7d46,0xffffff,0xdfefff,0xffffff,0xf4aaa0};
     for (int i = 0; i < SP1_BALLS; i++) {
         float r = 12 + (i % 4) * 5;
         s_balls[i].r = r;
         s_balls[i].x = 40 + (i * 31) % 280;
-        s_balls[i].y = 90 + (i * 47) % 180;
+        s_balls[i].y = 110 + (i * 47) % 160;
         lv_obj_t *o = lv_obj_create(s_games);
         lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_size(o, (int)(r * 2), (int)(r * 2));
@@ -4365,7 +4396,7 @@ static void sp1_tick(void)
         b->x += b->vx; b->y += b->vy;
         if (b->x < b->r) { b->x = b->r; b->vx = -b->vx * 0.72f; }
         if (b->x > Wpx - b->r) { b->x = Wpx - b->r; b->vx = -b->vx * 0.72f; }
-        if (b->y < 70 + b->r) { b->y = 70 + b->r; b->vy = -b->vy * 0.72f; }
+        if (b->y < 94 + b->r) { b->y = 94 + b->r; b->vy = -b->vy * 0.72f; }
         if (b->y > floor_y - b->r) { b->y = floor_y - b->r; b->vy = -b->vy * 0.72f; b->vx *= 0.96f; }
         for (int k = i + 1; k < SP1_BALLS; k++) {
             sp1_ball_t *c = &s_balls[k];

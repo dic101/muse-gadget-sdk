@@ -17,6 +17,13 @@
 - `vendor/maze/maze.c` <- `games/maze/maze.c`:
   - **One change only** in `begin_play()`: captures `g.tilt_nx = in->tilt.ax; g.tilt_ny = in->tilt.ay;` from `T->input()` on tap-to-start, per `dic101/puck-lab#18` and Amendment #3 ("tap sets neutral pose"). The pause menu's `LEVEL` row still toggles between `CUSTOM` and `FLAT`. Every other line matches upstream `e859d481`.
 
+## Pin Drop (`dic101/puck-lab#19`, added 2026-12-25)
+- Vendored verbatim from `PartiallyFrozen/tilt-a-tron` @ `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT, Copyright (c) 2026 PartiallyFrozen):
+  - `vendor/pindrop/pindrop.c` <- `games/pindrop/pindrop.c` (25,845 B — **zero local modifications**; compiled with `-Dtat_game=tat_game_pindrop`)
+  - `vendor/pindrop/game.json` <- `games/pindrop/game.json` (166 B)
+  - `vendor/pindrop/icon.png` <- `games/pindrop/icon.png` (1,378 B, kept for provenance; not embedded)
+  - No assets folder upstream.
+
 ## Porting layer (written for P1 / Muse Gadget SDK)
 - `tat_font5x7.c` — classic 5x7 ASCII bitmap font matching upstream `font5x7.cpp`.
 - `tat_png.h` / `tat_png.c` — minimal 8-bit PNG decoder (ESP32 ROM `miniz.h` on target; `-lz` on host).

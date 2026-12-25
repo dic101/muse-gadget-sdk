@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "tat/tat_api.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -37,10 +39,17 @@ typedef struct {
 
 extern const tat_imu_cal_t TAT_IMU_CAL_WAVESHARE_S3_18;
 
+/* Compiled with -Dtat_game=tat_game_<id> so vendored sources stay unmodified. */
+extern const tat_game_t tat_game_maze;
+extern const tat_game_t tat_game_pindrop;
+
 /* Lifecycle. fb368 must hold 368*368 uint16_t pixels in native RGB565 (LV_COLOR_FORMAT_RGB565). */
-bool tat_shim_init(uint16_t *fb368, tat_scale_mode_t mode);
+bool tat_shim_init(const tat_game_t *game, uint16_t *fb368, tat_scale_mode_t mode);
 void tat_shim_step(float dt);
 void tat_shim_shutdown(void);
+#ifdef TAT_HOST_BUILD
+void tat_shim_host_set_save_file(const char *path);
+#endif
 
 /* Inputs. */
 void tat_shim_set_raw_imu_mg(int32_t ax_mg, int32_t ay_mg, int32_t az_mg);
