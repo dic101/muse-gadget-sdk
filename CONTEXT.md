@@ -9,22 +9,25 @@
   and Pin Drop (`puck-lab#19`).
 
 ## Now (2026-12-25)
-- **Pin Drop (`dic101/puck-lab#19`) — built, NOT flashed** (Dave's hardware gate):
-  - Vendored `games/pindrop/{pindrop.c,game.json,icon.png}` verbatim from
-    `PartiallyFrozen/tilt-a-tron` @ `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT, zero
-    local changes to `pindrop.c`; compiled with `-Dtat_game=tat_game_pindrop`).
-  - Generalized `#18` `tat_shim` minimally: `tat_shim_init(const tat_game_t *game, ...)`,
-    per-game NVS namespaces `tat_maze` / `tat_pindrop` (with read/write logging + host
-    disk-backed KV save file), and `redraw()` hook on HUD menu resume so dirty-drawn games
-    repaint cleanly. Reuses `#18` Option A (`233x233 -> 368x368`) and
-    `TAT_IMU_CAL_WAVESHARE_S3_18`.
-  - Games page now shows side-by-side **Marble Maze** and **Pin Drop** buttons (`168x52`
-    each) above Snowball; no new pager page or dot change. `muse_input.c`, counting,
-    BLE/ChowGym, and voice untouched.
-  - ESP-IDF v6.0.3 build: `muse-gadget.bin` `2,560,000 B` (`0x271000`, 39% `ota_0` free),
-    sha256 `16735037264a1bd01b51d8288d222ed7d6ad3e87cbccc182160c220e3efcda96`;
-    static DIRAM delta **`0 B`** vs `#18` (`181,985 B`), `.ext_ram.bss` `+640 B`.
-- **Marble Maze spike (`dic101/puck-lab#18`, `e5a00373`) — built, NOT flashed** (ancestor):
+- **P1 flashed live with `dic101/p1-pindrop`** (includes Marble Maze `#18` + Pin Drop `#19`
+  + live hardware fixes; `muse-gadget.bin` `2,560,000 B` / `0x271000`, sha256
+  `67cd92d809b3bc46c9002be11ec6fedb64dd146e78a39fbdbc2cbfc033e52b6c`):
+  - **Standard P1 IMU -> screen mapping (verified on hardware 2026-12-25; match across ALL
+    games):** `screen +x (right) = -imu.y`, `screen +y (down) = +imu.x`, `screen +z = +imu.z`
+    (tilt back -> north, toward user -> south, left -> west, right -> east). Single source of
+    truth: `TAT_IMU_CAL_WAVESHARE_S3_18` in `boards/tat_maze/tat_shim.c`; Snowball in
+    `muse_ui.c` updated to match.
+  - **PNG stack-overflow fix (`tat_png.c`):** `ESP_LV_ADAPTER_DEFAULT_STACK_SIZE` is 8 KB;
+    switched from ROM `tinfl_decompress_mem_to_mem()` (~11 KB stack) to PSRAM-allocated
+    `tinfl_decompressor` + `PLTE`/`tRNS` struct (freed immediately after decode).
+  - **Pin Drop (`dic101/puck-lab#19`):** vendored `games/pindrop/{pindrop.c,game.json,icon.png}`
+    verbatim from `PartiallyFrozen/tilt-a-tron` @ `e859d481604b86eeb40def6be552b4338ed0f21e`
+    (MIT, zero local changes to `pindrop.c`). Generalized `#18` shim: multi-game descriptor
+    init, per-game NVS `tat_maze` / `tat_pindrop`, `redraw()` on HUD menu resume.
+  - Games page: side-by-side **Marble Maze** and **Pin Drop** (`168x52` each) above Snowball;
+    4 page dots unchanged. Static DIRAM: `181,985 B` (`0 B` vs `#18`, `+16 B` vs `707b479f`).
+  - Zero edits to `muse_input.c` (vs `#18`), counting, BLE/ChowGym, or voice.
+- **Marble Maze spike (`dic101/puck-lab#18`, `e5a00373`)** (ancestor):
   - Vendored `games/maze/` + `tat_api.h` from `PartiallyFrozen/tilt-a-tron` @
     `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT license preserved; `PROVENANCE.md` added).
     Single commented local change in `maze.c` `begin_play()` captures neutral tilt pose on
@@ -85,10 +88,10 @@
     course labels, ChowGym icon.
 
 ## Next
-- **Echo (`dic101/puck-lab#20`):** branch off `#19`'s landed SHA on `dic101/p1-pindrop`.
-- **Dave post-Vermont hardware gate (`#18` + `#19`):** flash `dic101/p1-pindrop`, verify
-  both Marble Maze and Pin Drop (tilt axes, rim loss, hole sink, HUD PAUSE/EXIT, save
-  persistence across exit/re-enter, BOOT exit & PTT restore, trampoline counting, BLE/ChowGym).
+- **Echo (`dic101/puck-lab#20`):** branch off this branch's latest landed SHA (`dic101/p1-pindrop`);
+  inherits `TAT_IMU_CAL_WAVESHARE_S3_18` (`+x = -imu.y`, `+y = +imu.x`) and PSRAM-safe `tat_png.c`.
+- **Dave gate finish (`#18` + `#19`):** confirm Marble Maze, Pin Drop, and Snowball tilt directions,
+  BOOT exit + PTT restore, save persistence, and ChowGym counting/sync on flashed `67cd92d8`.
 - Dave device gate on ChowGym #104 (`707b479f` / `b318d63d`, currently flashed on P1): picker
   (back keeps chosen athlete) -> PIN (bigger Cancel/Del/0, swipe down back) -> Start (Start;
   swipe down back) -> workout (Pause/Resume/Stop; swipe down ends workout and shows Start for

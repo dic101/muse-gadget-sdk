@@ -36,10 +36,12 @@ static int64_t shim_clock_us(void) { return esp_timer_get_time(); }
 static uint32_t shim_hw_random(void) { return esp_random(); }
 #endif
 
-/* Named IMU calibration constant for P1 (Waveshare ESP32-S3-Touch-AMOLED-1.8). */
+/* Named IMU calibration constant for P1 (Waveshare ESP32-S3-Touch-AMOLED-1.8).
+ * Verified on P1 hardware 2026-12-25: tilting back moves ball north (-y),
+ * tilting toward user moves ball south (+y); left/right verified as -imu.y. */
 const tat_imu_cal_t TAT_IMU_CAL_WAVESHARE_S3_18 = {
     .x_from_axis = 1, .x_sign = -1, /* screen +x (right) = -imu.y */
-    .y_from_axis = 0, .y_sign = -1, /* screen +y (down)  = -imu.x */
+    .y_from_axis = 0, .y_sign =  1, /* screen +y (down)  = +imu.x */
     .z_from_axis = 2, .z_sign =  1, /* screen +z         = +imu.z */
 };
 

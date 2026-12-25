@@ -1,52 +1,43 @@
-# HANDOFF.md — P1 Pin Drop (puck-lab#19)
+# HANDOFF.md — P1 live flash fixes & IMU convention (#18/#19)
 
 - Date: 2026-12-25 EST.
-- Driver / seat: Dave (driver, post-Vermont hardware gate) / AGY (build seat, Gemini Neon High).
-- Issue: **dic101/puck-lab#19** (blocked-by `#18`, successor `#20` Echo).
-- Base: `dic101/p1-marble-maze-spike` @ `e5a00373cee92b8094332a94b2b0c35a2a88fde0`.
-- Branch: `dic101/p1-pindrop`.
-- Deploy state: **built, NOT flashed** (`/dev/cu.usbmodem101` left untouched).
+- Driver / seat: Dave (driver, live hardware test) / AGY (build seat, Gemini Neon High).
+- Issues: **dic101/puck-lab#18** & **#19** (successor `#20` Echo).
+- Branch: `dic101/p1-pindrop` (from `02d7b197`).
+- Deploy state: **flashed to P1** (`/dev/cu.usbmodem101`, MAC `44:bd:8d:78:b2:9c`),
+  `muse-gadget.bin` `0x271000`, sha256
+  `67cd92d809b3bc46c9002be11ec6fedb64dd146e78a39fbdbc2cbfc033e52b6c`.
 
-## What changed
-- Vendored `games/pindrop/{pindrop.c,game.json,icon.png}` verbatim from
-  `PartiallyFrozen/tilt-a-tron` @ `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT) into
-  `esp32/components/muse/boards/tat_maze/vendor/pindrop/`. `pindrop.c` matches upstream
-  byte-for-byte (compiled with `-Dtat_game=tat_game_pindrop`); `PROVENANCE.md` updated.
-- Generalized `#18` shim minimally (`tat_shim.{h,c}`, `sp1_maze.{h,c}`):
-  - `tat_shim_init(const tat_game_t *game, ...)` supports multiple games via descriptor.
-  - Per-game NVS namespaces `tat_<id>` (`tat_maze` / `tat_pindrop`) with save load/set logging
-    and host disk-backed KV file persistence (`tat_shim_host_set_save_file`).
-  - `redraw()` hook called when closing the pause menu via HUD toggle or `api_menu_close()`.
-  - `sp1_pindrop_open()` added; top HUD bar uses `game->name` + accent RGB.
-- Games page (`muse_ui.c`): side-by-side `Marble Maze` and `Pin Drop` buttons (`168x52` each)
-  above Snowball (`y>=94+r`); no new pager page or dot count change.
-- `CMakeLists.txt` + `linker.lf`: compiles `pindrop.c` and places its `.bss` in `.ext_ram.bss`.
-- Zero edits to `muse_input.c`, counting, BLE/ChowGym, or voice files.
-- Added `host_test/pindrop_host_main.c` + `run_pindrop_test.sh`; updated #18 host test to pass
-  `&tat_game_maze`.
+## What changed (from `02d7b197`)
+- `esp32/components/muse/boards/tat_maze/tat_png.c`: fixed Marble Maze startup crash —
+  ESP32-S3 ROM `tinfl_decompress_mem_to_mem()` allocates `tinfl_decompressor` (~11 KB) on
+  the 8 KB LVGL task stack (`ESP_LV_ADAPTER_DEFAULT_STACK_SIZE`). Switched to
+  `tinfl_decompress()` with `tinfl_decompressor` and the 1 KB `PLTE`/`tRNS` struct allocated
+  in PSRAM and freed immediately after decode.
+- `esp32/components/muse/boards/tat_maze/tat_shim.{h,c}`: flipped `.y_sign` from `-1` to `1`
+  in `TAT_IMU_CAL_WAVESHARE_S3_18` per Dave's 2026-12-25 hardware test:
+  - `screen +x (right) = -imu.y` (left -> west, right -> east)
+  - `screen +y (down)  = +imu.x` (tilt back -> north, toward user -> south)
+  - `screen +z         = +imu.z`
+- `esp32/components/muse/muse_ui.c`: updated Snowball (`sp1_tick()`) from `gy = -a.x` to
+  `gy = +a.x` so **all** P1 games share the exact same orientation.
+- `boards/tat_maze/PROVENANCE.md`, `CONTEXT.md`, and `HANDOFF.md` updated to codify this
+  convention for all future P1 games/features.
 
 ## Verified
-- **Pin Drop host test (`run_pindrop_test.sh`):** exit 0:
-  - HUD bar touch ignored (`count=1`, stayed READY).
-  - Scripted tilt dropped ball through pins into hole at frame 84 (`IN!`, `best=2`, `bounces=0`).
-  - Swipe-left menu, PWR close, and HUD toggle `redraw()` repaint verified.
-  - Rim loss (`HIT THE EDGE`, `2 BALLS LEFT`, burst ring) reached at frame 123 (`keep_awake=0`).
-  - Frame-time bench (600 frames Option A): `mean=50.5 us`, `p99=66.0 us` (budget `16667 us`).
-  - Save persistence across separate OS process: reloaded `tat_pindrop/best=3` & `bounces=3`
-    (benchmark also cleared Level 2!), booting directly into LVL 3 with a bomb.
-- **Marble Maze regression (`run_host_test.sh`, seed `42`):** exit 0 (all checks passed,
-  `mean=51.7 us`, `p99=65.0 us`).
-- **ESP-IDF v6.0.3 build (`build-muse-waveshare-s3-18`):** exit 0 (not flashed).
-  - `muse-gadget.bin`: `2,560,000 B` (`0x271000`, `0 B` delta vs `#18`), sha256
-    `16735037264a1bd01b51d8288d222ed7d6ad3e87cbccc182160c220e3efcda96`, `39%` `ota_0` free.
-  - Total image size: `2,503,045 B` (`+8,064 B` vs `#18`).
-  - Static DIRAM: `181,985 B` (**`0 B` delta** vs `#18`). `.ext_ram.bss`: `56,804 B` (`+640 B`).
-  - Dynamic PSRAM while Pin Drop open: ~`325,680 B` (`0 B` boot/idle, freed on close).
+- Host tests (`run_host_test.sh`, `run_pindrop_test.sh`) passed after `tat_png.c` fix.
+- ESP-IDF v6.0.3 rebuild exit 0; static DIRAM unchanged (`181,985 B`), `.text` `-640 B` vs
+  `02d7b197`, `39%` `ota_0` free.
+- Flashed via `tools/muse/board.sh flash s3-18 /dev/cu.usbmodem101`: `Hash of data verified.`,
+  `booted: link.main ... starting (power-on)`. (Initial flash boot log confirmed `OTA image
+  validated`, `link.register acked`, `connected to VM`, `hb int=22K/8K dma=19K/8K psram=3333K`.)
+- Rollback backup of prior `707b479f` `ota_0` saved locally (`sha256 b318d63d...`).
 
 ## Open / Next
-- **#20 Echo** bases on this branch's landed SHA.
-- **Dave post-Vermont hardware gate:** flash `dic101/p1-pindrop` and run `#18`/`#19` checklists.
+- Dave finishes confirming Marble Maze, Pin Drop, and Snowball on `67cd92d8` (incl. BOOT/PTT
+  restore, save persistence, ChowGym counting/sync).
+- `#20` Echo bases on this commit's SHA on `dic101/p1-pindrop`.
 
 ## Session stats
 - Model / effort: Gemini Neon (High).
-- Wall clock: 2026-12-25 ~17:52–18:00 EST.
+- Wall clock: 2026-12-25 ~18:07–18:35 EST.

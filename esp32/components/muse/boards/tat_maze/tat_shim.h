@@ -23,9 +23,9 @@ typedef enum {
 } tat_scale_mode_t;
 
 /* Single named IMU calibration constant for Waveshare ESP32-S3-Touch-AMOLED-1.8 (P1).
- * Matches Dave's 2026-12-10 P1 tilt test (muse_ui.c snowball):
+ * Verified on P1 hardware 2026-12-25 (tilt back -> north, toward -> south; L/R ok):
  *   screen_ax (+right) = -imu_y_mg / 1000.0f
- *   screen_ay (+down)  = -imu_x_mg / 1000.0f
+ *   screen_ay (+down)  = +imu_x_mg / 1000.0f
  *   screen_az          = +imu_z_mg / 1000.0f
  * Edit this constant alone if hardware gate shows an axis sign or swap mismatch. */
 typedef struct {

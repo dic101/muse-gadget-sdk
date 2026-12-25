@@ -4383,9 +4383,9 @@ static void sp1_tick(void)
     }
     /* Snowball physics */
     if (!s_games_active || !s_balls_built) return;
-    /* IMU axes rotated vs display: a.y = left/right, a.x = fwd/back,
-     * both negated vs screen (Dave tilt test 2026-12-10) */
-    float gx = -a.y / 1000.0f * 0.55f, gy = -a.x / 1000.0f * 0.55f;
+    /* IMU axes rotated vs display: a.y = left/right (-a.y), a.x = fwd/back (+a.x).
+     * Matches TAT_IMU_CAL_WAVESHARE_S3_18 (Dave tilt test 2026-12-25: back->north, toward->south). */
+    float gx = -a.y / 1000.0f * 0.55f, gy = a.x / 1000.0f * 0.55f;
     gx = gx > 1 ? 1 : gx < -1 ? -1 : gx;
     gy = gy > 1 ? 1 : gy < -1 ? -1 : gy;
     const float Wpx = 368, floor_y = 448 - 150; /* above music buttons + catcher */

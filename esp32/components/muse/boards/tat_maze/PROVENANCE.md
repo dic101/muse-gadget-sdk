@@ -24,6 +24,17 @@
   - `vendor/pindrop/icon.png` <- `games/pindrop/icon.png` (1,378 B, kept for provenance; not embedded)
   - No assets folder upstream.
 
+## P1 Hardware Conventions (verified on device 2026-12-25)
+- **IMU -> screen mapping** (single source of truth `TAT_IMU_CAL_WAVESHARE_S3_18` in
+  `tat_shim.c`; **all future P1 games/features must follow this**):
+  - `screen +x (right) = -imu.y` (tilt left -> west, tilt right -> east)
+  - `screen +y (down)  = +imu.x` (tilt back -> north, tilt toward user -> south)
+  - `screen +z         = +imu.z`
+  - Snowball (`muse_ui.c` `sp1_tick()`) matches this mapping (`gx = -a.y`, `gy = +a.x`).
+- **LVGL task stack is 8 KB** (`ESP_LV_ADAPTER_DEFAULT_STACK_SIZE`): `tat_png.c` allocates
+  `tinfl_decompressor` (~11 KB) and `PLTE`/`tRNS` (1 KB) in PSRAM rather than on the stack,
+  avoiding the stack overflow caught on first P1 boot when Marble Maze loaded PNG sheets.
+
 ## Porting layer (written for P1 / Muse Gadget SDK)
 - `tat_font5x7.c` — classic 5x7 ASCII bitmap font matching upstream `font5x7.cpp`.
 - `tat_png.h` / `tat_png.c` — minimal 8-bit PNG decoder (ESP32 ROM `miniz.h` on target; `-lz` on host).

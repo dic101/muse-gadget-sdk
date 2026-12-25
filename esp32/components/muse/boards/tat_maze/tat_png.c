@@ -21,8 +21,19 @@ static void *png_alloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM 
 void tat_png_free(void *p) { heap_caps_free(p); }
 static bool png_inflate(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_len)
 {
-    size_t got = tinfl_decompress_mem_to_mem(dst, dst_len, src, src_len, TINFL_FLAG_PARSE_ZLIB_HEADER);
-    return got == dst_len;
+    /* Allocate tinfl_decompressor (~11 KB) in PSRAM rather than on the caller's stack:
+     * ESP_LV_ADAPTER_DEFAULT_STACK_SIZE is only 8 KB, so tinfl_decompress_mem_to_mem()
+     * overflows the LVGL task stack when Marble Maze loads ball.png/flag.png. */
+    tinfl_decompressor *r = (tinfl_decompressor *)png_alloc(sizeof(tinfl_decompressor));
+    if (!r) return false;
+    tinfl_init(r);
+    size_t in_n = src_len;
+    size_t out_n = dst_len;
+    tinfl_status st = tinfl_decompress(
+        r, src, &in_n, dst, dst, &out_n,
+        TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    tat_png_free(r);
+    return st == TINFL_STATUS_DONE && out_n == dst_len;
 }
 #endif
 
@@ -50,10 +61,14 @@ bool tat_png_decode_rgba(const uint8_t *png, size_t len,
 
     uint32_t w = 0, h = 0;
     uint8_t bd = 0, ct = 0, comp = 0, filt = 0, inter = 0;
-    uint8_t plte[256 * 3];
-    uint8_t trns[256];
+    typedef struct {
+        uint8_t plte[256 * 3];
+        uint8_t trns[256];
+    } png_pal_t;
+    png_pal_t *pal = (png_pal_t *)png_alloc(sizeof(png_pal_t));
+    if (!pal) return false;
     int plte_n = 0;
-    memset(trns, 255, sizeof(trns));
+    memset(pal->trns, 255, sizeof(pal->trns));
 
     uint8_t *idat = NULL;
     size_t idat_len = 0, idat_cap = 0;
@@ -77,13 +92,13 @@ bool tat_png_decode_rgba(const uint8_t *png, size_t len,
             inter = cdata[12];
             got_ihdr = true;
         } else if (memcmp(ctype, "PLTE", 4) == 0) {
-            if (clen > sizeof(plte) || (clen % 3) != 0) goto fail;
-            memcpy(plte, cdata, clen);
+            if (clen > sizeof(pal->plte) || (clen % 3) != 0) goto fail;
+            memcpy(pal->plte, cdata, clen);
             plte_n = (int)(clen / 3);
         } else if (memcmp(ctype, "tRNS", 4) == 0) {
             if (ct == 3) {
-                size_t n = clen < sizeof(trns) ? clen : sizeof(trns);
-                memcpy(trns, cdata, n);
+                size_t n = clen < sizeof(pal->trns) ? clen : sizeof(pal->trns);
+                memcpy(pal->trns, cdata, n);
             }
         } else if (memcmp(ctype, "IDAT", 4) == 0) {
             if (idat_len + clen > idat_cap) {
@@ -170,10 +185,10 @@ bool tat_png_decode_rgba(const uint8_t *png, size_t len,
             } else {
                 uint8_t idx = px[x];
                 if (idx < plte_n) {
-                    dst[x * 4 + 0] = plte[idx * 3 + 0];
-                    dst[x * 4 + 1] = plte[idx * 3 + 1];
-                    dst[x * 4 + 2] = plte[idx * 3 + 2];
-                    dst[x * 4 + 3] = trns[idx];
+                    dst[x * 4 + 0] = pal->plte[idx * 3 + 0];
+                    dst[x * 4 + 1] = pal->plte[idx * 3 + 1];
+                    dst[x * 4 + 2] = pal->plte[idx * 3 + 2];
+                    dst[x * 4 + 3] = pal->trns[idx];
                 } else {
                     memset(dst + x * 4, 0, 4);
                 }
@@ -181,6 +196,7 @@ bool tat_png_decode_rgba(const uint8_t *png, size_t len,
         }
     }
     tat_png_free(raw);
+    tat_png_free(pal);
     *out_rgba = rgba;
     *out_w = w;
     *out_h = h;
@@ -188,5 +204,6 @@ bool tat_png_decode_rgba(const uint8_t *png, size_t len,
 
 fail:
     tat_png_free(idat);
+    tat_png_free(pal);
     return false;
 }
