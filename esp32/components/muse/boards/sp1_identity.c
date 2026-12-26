@@ -375,11 +375,31 @@ static void verify_pending(void)
     if (strlen(id) == 0 || strlen(pin) != 4) {
         result = SP1_VERIFY_OFFLINE;
     } else {
+        if (!muse_wifi_connected()) {
+            ESP_LOGI(TAG, "verify %s: Wi-Fi down, waking and waiting up to 6 s", id);
+            muse_wifi_nap(false);
+            uint32_t t0 = now_ms();
+            while (!muse_wifi_connected() && now_ms() - t0 < 6000) {
+                xSemaphoreTake(s_lock, portMAX_DELAY);
+                bool superseded = (seq != s_verify_seq);
+                xSemaphoreGive(s_lock);
+                if (superseded) {
+                    ESP_LOGI(TAG, "verify wait cancelled (superseded)");
+                    return;
+                }
+                vTaskDelay(pdMS_TO_TICKS(250));
+            }
+        }
         char path[96];
         snprintf(path, sizeof(path), "/api/athletes/%s/verify", id);
         char body[32];
         snprintf(body, sizeof(body), "{\"pin\":\"%s\"}", pin);
         int status = http_json("POST", path, body, s_resp, sizeof(s_resp));
+        if (status == -1 && muse_wifi_connected()) {
+            /* Brief retry after Wi-Fi re-association / DHCP. */
+            vTaskDelay(pdMS_TO_TICKS(500));
+            status = http_json("POST", path, body, s_resp, sizeof(s_resp));
+        }
         if (status == 200) result = SP1_VERIFY_OK;
         else if (status == 403) result = SP1_VERIFY_WRONG_PIN;
         else result = SP1_VERIFY_OFFLINE;
@@ -555,6 +575,7 @@ static void identity_task(void *arg)
 
         if (got) {
             if (cmd == CMD_REFRESH) {
+                if (!muse_wifi_connected()) muse_wifi_nap(false);
                 fetch_athletes();
             } else if (cmd == CMD_FLUSH) {
                 flush_pending();

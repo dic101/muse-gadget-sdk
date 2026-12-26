@@ -2114,6 +2114,12 @@ static void on_face_quiet_sw(lv_event_t *e)
 }
 #endif
 
+static void on_auto_dim_sw(lv_event_t *e)
+{
+    muse_settings_set_auto_dim_battery(
+        lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 static void build_sleep_page(lv_obj_t *tile)
 {
     lv_obj_t *list;
@@ -2122,6 +2128,7 @@ static void build_sleep_page(lv_obj_t *tile)
     if (!muse_board->epaper) {
         s_bright_sl = slider(list, "Brightness", 10, 100, muse_settings_brightness(), &s_bright_val, on_bright);
         set_val(s_bright_val, "%d%%", muse_settings_brightness());
+        switch_row(list, "Auto-dim on battery", muse_settings_auto_dim_battery(), on_auto_dim_sw);
         text_size_row(list);
     }
     note(list, "Screen timeout");
@@ -2538,6 +2545,7 @@ static void build_sp1_page(lv_obj_t *tile)
                              muse_settings_brightness(),
                              &s_sp1_bright_val, on_sp1_bright);
     set_val(s_sp1_bright_val, "%d%%", muse_settings_brightness());
+    switch_row(list, "Auto-dim on battery", muse_settings_auto_dim_battery(), on_auto_dim_sw);
     s_sp1_vol_sl = slider(list, "Volume", 0, 100, muse_settings_volume(),
                           &s_sp1_vol_val, on_sp1_volume);
     set_val(s_sp1_vol_val, "%d%%", muse_settings_volume());

@@ -45,6 +45,7 @@ static struct {
     bool speaker_on;
     uint8_t mic_gain;
     uint8_t brightness;
+    bool auto_dim_battery;
     uint16_t sleep_s;
     bool sleep_charged;   /* Display > Sleep when charged: true = Always (the default), false = Never */
     uint8_t talk;       /* muse_talk_mode_t */
@@ -63,6 +64,7 @@ static struct {
     .speaker_on = true,
     .mic_gain = MUSE_MIC_GAIN_TUNED,
     .brightness = 100,
+    .auto_dim_battery = true,
     .sleep_s = 120,   /* desk and dev boards: 2 min */
     .sleep_charged = true,
     .talk = MUSE_TALK_BUTTON,   /* "Button only" by default; boards without the choice ignore it */
@@ -216,6 +218,9 @@ esp_err_t muse_settings_init(void)
     }
 #endif
     load_u8("bright", &s.brightness);
+    if (nvs_get_u8(s_nvs, "auto_dim_bat", &b) == ESP_OK) {
+        s.auto_dim_battery = b != 0;
+    }
     nvs_get_u16(s_nvs, "sleep_s", &s.sleep_s);
     if (nvs_get_u8(s_nvs, "sleep_chg", &b) == ESP_OK) {
         s.sleep_charged = b != 0;
@@ -338,6 +343,7 @@ int muse_settings_volume(void) { return s.volume; }
 bool muse_settings_speaker_on(void) { return s.speaker_on; }
 int muse_settings_mic_gain(void) { return s.mic_gain; }
 int muse_settings_brightness(void) { return s.brightness; }
+bool muse_settings_auto_dim_battery(void) { return s.auto_dim_battery; }
 int muse_settings_sleep_s(void) { return s.sleep_s; }
 bool muse_settings_sleep_when_charged(void) { return s.sleep_charged; }
 muse_talk_mode_t muse_settings_talk_mode(void) { return (muse_talk_mode_t)s.talk; }
@@ -586,6 +592,12 @@ void muse_settings_set_brightness(int pct)
     s.brightness = clampi(pct, 10, 100);
     save_u8("bright", s.brightness);
     notify(MUSE_SETTING_BRIGHTNESS);
+}
+
+void muse_settings_set_auto_dim_battery(bool on)
+{
+    s.auto_dim_battery = on;
+    save_u8("auto_dim_bat", on ? 1 : 0);
 }
 
 void muse_settings_set_sleep_s(int secs)

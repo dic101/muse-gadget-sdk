@@ -3124,6 +3124,12 @@ static bool update_sleep(void)
             } else {
                 target = s_preview_brightness;
             }
+        } else if (muse_settings_auto_dim_battery() && muse_state_on_battery()
+                   && ui_inactive_ms() >= 15000) {
+            /* Gentle battery-saver dim after 15 s idle; wakes instantly on touch/button. */
+            if (target > 35) {
+                target = 35;
+            }
         }
         apply_brightness(target);
     }
