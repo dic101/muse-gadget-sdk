@@ -308,7 +308,11 @@ static const char *TAG = "muse_input";
 #define NAP_WAIT_MS 10000      /* ... and Wi-Fi napping */
 #define POWER_MS 2000          /* refresh battery */
 #define REST_POWER_MS 10000    /* ... while paused */
-#define WIFI_NAP_MS (2 * 60 * 1000)   /* low power this long: Wi-Fi off until it ends */
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+#define WIFI_NAP_MS (30 * 60 * 1000)   /* P1 standalone: keep Wi-Fi warm 30 min on battery */
+#else
+#define WIFI_NAP_MS (2 * 60 * 1000)    /* low power this long: Wi-Fi off until it ends */
+#endif
 #define DOUBLE_TICKS 35        /* 350 ms: a second aux press within this toggles phone setup */
 
 #define GOODBYE_MS 1500        /* let the goodbye animation play */
