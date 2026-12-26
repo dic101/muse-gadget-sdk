@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Virtual P1</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="site-header">
+      <div class="title-row">
+        <h1>Virtual P1</h1>
+        <span class="badge-tailnet">WASM · Look/Feel Sim</span>
+      </div>
+      <p class="subtitle">P1 look/feel simulator — Marble Maze, Pin Drop, drag-to-tilt</p>
+    </header>
+
+    <main class="stage">
+      <!-- Virtual P1 Hardware Chassis -->
+      <section class="puck-rig" aria-label="Virtual P1 device">
+        <div class="puck-body">
+          <div class="puck-bezel">
+            <div class="screen-viewport" id="screenViewport">
+              <!-- OLED Brightness / Sleep filter wrapper -->
+              <div class="screen-content" id="screenContent">
+                <!-- 4-page horizontal swipe pager (exact P1 order: 0 Games, 1 ChowGym, 2 Home, 3 Settings) -->
+                <div class="pager-track" id="pagerTrack">
+                  <!-- Page 0: Games -->
+                  <div class="p1-page page-games" data-page="0">
+                    <div class="games-header">Games - Snowball (tilt)</div>
+                    <div class="games-buttons" id="gameButtons"></div>
+                    <div class="snowball-arena" id="snowballArena" title="Shell physics recreation — drag anywhere to tilt">
+                      <span class="arena-label">Snowball · shell sim (drag to tilt)</span>
+                    </div>
+                    <div class="music-strip">
+                      <div class="music-status" id="musicStatus">Music: ready (simulated)</div>
+                      <div class="music-btns">
+                        <button type="button" data-music="play_pause">Play</button>
+                        <button type="button" data-music="pause">Pause</button>
+                        <button type="button" data-music="next">Next</button>
+                        <button type="button" data-music="toggle_mute">Mute</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Page 1: ChowGym -->
+                  <div class="p1-page page-chowgym" data-page="1">
+                    <div class="sp1-title-card">
+                      <div class="cg-icon" aria-hidden="true">CG</div>
+                      <div>
+                        <div class="sp1-card-title">ChowGym</div>
+                        <div class="sp1-card-sub">Trampoline - Atlanta Skyline</div>
+                      </div>
+                      <span class="sim-chip">SIM</span>
+                    </div>
+                    <button type="button" class="chowgym-open-card" id="chowgymOpenBtn">
+                      <span class="open-main">Tap to open</span>
+                      <span class="open-sub">Simulated workout counter</span>
+                    </button>
+
+                    <!-- Simulated ChowGym Workout Overlay -->
+                    <div class="chowgym-overlay hidden" id="chowgymOverlay">
+                      <div class="cg-ov-top">
+                        <span class="cg-ov-state" id="cgStateLbl">COUNTING · SIM</span>
+                        <button type="button" class="cg-athlete-btn" id="cgAthleteBtn">Dave (sim)</button>
+                      </div>
+                      <div class="cg-ov-course">Course: Atlanta Skyline · simulated</div>
+                      <div class="cg-ov-count" id="cgCountLbl">0</div>
+                      <div class="cg-ov-timer" id="cgTimerLbl">00:00</div>
+                      <button type="button" class="cg-bounce-btn" id="cgBounceBtn">Simulate Bounce (+1)</button>
+                      <div class="cg-ov-actions">
+                        <button type="button" id="cgPauseBtn">Pause</button>
+                        <button type="button" class="danger" id="cgStopBtn">Stop</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Page 2: Home / Avatar (Default Landing Page) -->
+                  <div class="p1-page page-home" data-page="2">
+                    <div class="home-status-bar">
+                      <span class="status-icon" title="Wi-Fi (simulated)">&#x25C9; Wi-Fi</span>
+                      <span class="status-icon" title="BLE (simulated)">BLE</span>
+                      <span class="status-batt">94%</span>
+                      <span class="sim-chip">SIM</span>
+                    </div>
+                    <div class="home-state-lbl" id="homeStateLbl">Ready</div>
+                    <div class="home-avatar-wrap" id="homeAvatarWrap">
+                      <canvas id="avatarCanvas" width="160" height="160"></canvas>
+                    </div>
+                    <div class="home-caption" id="homeCaption">Swipe left for Settings · right for ChowGym &amp; Games</div>
+                  </div>
+
+                  <!-- Page 3: Settings -->
+                  <div class="p1-page page-settings" data-page="3">
+                    <div class="settings-title-row">
+                      <span class="settings-title">Settings</span>
+                      <span class="sim-chip">SIMULATED</span>
+                    </div>
+                    <div class="settings-list">
+                      <div class="set-row">
+                        <span class="set-lbl">SP1</span>
+                        <span class="set-val dim">Simulated · no BLE</span>
+                      </div>
+                      <div class="set-row">
+                        <span class="set-lbl">Sound</span>
+                        <button type="button" class="set-toggle" id="settingsSoundBtn">ON</button>
+                      </div>
+                      <div class="set-row set-row-col">
+                        <div class="set-row-head">
+                          <span class="set-lbl">Display</span>
+                          <span class="set-val" id="brightnessVal">100%</span>
+                        </div>
+                        <input type="range" id="brightnessSlider" min="35" max="100" value="100" aria-label="Simulated screen brightness">
+                      </div>
+                      <div class="set-row">
+                        <span class="set-lbl">Battery</span>
+                        <span class="set-val ok">94% (sim)</span>
+                      </div>
+                      <div class="set-row">
+                        <span class="set-lbl">Bluetooth</span>
+                        <span class="set-val dim">Disconnected (sim)</span>
+                      </div>
+                      <div class="set-row">
+                        <span class="set-lbl">Wi-Fi</span>
+                        <span class="set-val dim">Tailnet sim</span>
+                      </div>
+                      <div class="set-row">
+                        <span class="set-lbl">About</span>
+                        <span class="set-val dim">Virtual P1 · 911a62cc</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Active WASM Game Overlay (368x448 with 40px HUD bars) -->
+                <div class="game-overlay hidden" id="gameOverlay" aria-live="polite">
+                  <div class="hud-bar hud-top">
+                    <button type="button" class="hud-btn hud-pause" id="hudPauseBtn">PAUSE</button>
+                    <div class="hud-title" id="hudTitle">MARBLE MAZE</div>
+                    <button type="button" class="hud-btn hud-exit" id="hudExitBtn">EXIT</button>
+                  </div>
+                  <div class="playfield-wrap" id="playfieldWrap">
+                    <canvas id="gameCanvas" width="368" height="368"></canvas>
+                    <div class="tilt-reticle hidden" id="tiltReticle">
+                      <div class="reticle-line" id="reticleLine"></div>
+                      <div class="reticle-dot" id="reticleDot"></div>
+                    </div>
+                  </div>
+                  <div class="hud-bar hud-bottom">
+                    <span class="hud-best" id="hudBest">BEST 1</span>
+                    <span class="hud-hint">SPACE: MENU · BOOT: EXIT</span>
+                  </div>
+                </div>
+
+                <!-- Page Dots (matches P1's 4 dots) -->
+                <div class="page-dots" id="pageDots" aria-label="P1 pages">
+                  <button type="button" class="dot" data-page="0" aria-label="Games"></button>
+                  <button type="button" class="dot" data-page="1" aria-label="ChowGym"></button>
+                  <button type="button" class="dot active" data-page="2" aria-label="Home"></button>
+                  <button type="button" class="dot" data-page="3" aria-label="Settings"></button>
+                </div>
+
+                <!-- Simulated Red Mic Ring (BOOT hold PTT) -->
+                <div class="mic-ring hidden" id="micRing"></div>
+
+                <!-- Simulated Sleep Veil -->
+                <div class="sleep-veil hidden" id="sleepVeil">
+                  <div class="sleep-text">Screen asleep (simulated)<br><span>Click PWR or tap to wake</span></div>
+                </div>
+
+                <!-- Simulated Power Menu (PWR hold) -->
+                <div class="power-modal hidden" id="powerModal">
+                  <div class="power-card">
+                    <div class="power-title">Power Menu (simulated)</div>
+                    <button type="button" class="power-opt" id="pwrOptOff">Power off (simulated)</button>
+                    <button type="button" class="power-opt" id="pwrOptRestart">Restart (simulated)</button>
+                    <button type="button" class="power-opt cancel" id="pwrOptCancel">Cancel</button>
+                  </div>
+                </div>
+
+                <!-- Loading / Error Banner -->
+                <div class="wasm-loading" id="wasmLoading">Loading WASM games…</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right-edge hardware buttons -->
+          <div class="hw-buttons">
+            <button type="button" class="hw-btn" id="hwBootBtn" title="In game: exit. Outside game: hold for simulated PTT">
+              <span class="hw-cap"></span>
+              <span class="hw-lbl">BOOT</span>
+              <span class="hw-sub">Exit / PTT</span>
+            </button>
+            <button type="button" class="hw-btn" id="hwPwrBtn" title="In game: click for secondary action. Outside: click sleep, hold power menu">
+              <span class="hw-cap"></span>
+              <span class="hw-lbl">PWR</span>
+              <span class="hw-sub">Act / Menu</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Companion Control Dock -->
+      <aside class="dock" aria-label="Simulator controls">
+        <div class="dock-card">
+          <div class="dock-heading">
+            <span>Tilt Input</span>
+            <span class="tilt-readout" id="tiltReadout">0.00, 0.00 g</span>
+          </div>
+          <div class="tilt-meter-wrap">
+            <div class="tilt-meter" id="tiltMeter" title="Drag here to tilt Snowball, Avatar, or active game">
+              <div class="meter-cross-h"></div>
+              <div class="meter-cross-v"></div>
+              <div class="meter-ring"></div>
+              <div class="meter-bubble" id="meterBubble"></div>
+            </div>
+            <div class="mode-stack">
+              <button type="button" class="mode-btn active" data-mode="drag">Drag-to-Tilt</button>
+              <button type="button" class="mode-btn" data-mode="cursor">Cursor Tilt</button>
+              <button type="button" class="mode-btn" data-mode="device" id="deviceTiltBtn">Device Tilt</button>
+              <div class="mode-note" id="modeNote">Press &amp; drag on screen or pad. Release springs flat.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dock-card">
+          <div class="dock-heading">Pages &amp; Utilities</div>
+          <div class="quick-nav">
+            <button type="button" data-jump="0">Games</button>
+            <button type="button" data-jump="1">ChowGym</button>
+            <button type="button" data-jump="2" class="active">Home</button>
+            <button type="button" data-jump="3">Settings</button>
+          </div>
+          <div class="util-row">
+            <button type="button" id="soundToggleBtn">Sound: ON</button>
+            <button type="button" id="resetSavesBtn">Reset Saves</button>
+          </div>
+          <div class="controls-ref">
+            <div><strong>Drag</strong> = tilt (pulls board edge down)</div>
+            <div><strong>Click / Tap</strong> = start game, pause menu</div>
+            <div><strong>Arrows / WASD</strong> = digital tilt (or switch pages)</div>
+            <div><strong>Space</strong> = pause menu &middot; <strong>Esc / BOOT</strong> = exit game</div>
+            <div><strong>PWR</strong> = click action in game &middot; hold power menu</div>
+          </div>
+        </div>
+
+        <div class="dock-card footnote">
+          Real C games compiled via Emscripten (<code>tat_shim.c</code> + unmodified
+          <code>maze.c</code> / <code>pindrop.c</code>). Shell pages, Snowball physics,
+          ChowGym, BLE/Wi-Fi, and voice are honest browser simulations.
+          Saves persist in <code>localStorage</code> under <code>tat_maze</code> and
+          <code>tat_pindrop</code>.
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script src="tat_wasm.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
