@@ -50,6 +50,14 @@
   6. `banner()`: vertically centers banner at `g.H / 2 - 10` when `g.H > g.W`; keeps `68` in circle mode.
 - Dual-presentation shim update (`tat_shim.{h,c}`, `sp1_maze.{h,c}`): adds `TAT_PRESENT_CIRCLE` (368x368 circular mask + top/bottom 40px HUD) and `TAT_PRESENT_PORTRAIT` (368x408 unmasked + top 40px HUD only, no bottom dead bar) plus multi-game `tat_assets_jump[6]`. Earlier games remain on `TAT_PRESENT_CIRCLE` unchanged.
 
+## Breakout (`dic101/puck-lab#25`, added 2026-12-25)
+- Vendored verbatim from `PartiallyFrozen/tilt-a-tron` @ `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT, Copyright (c) 2026 PartiallyFrozen):
+  - `vendor/breakout/breakout.c` <- `games/breakout/breakout.c` (43,016 B — **zero local modifications**; compiled with `-Dtat_game=tat_game_breakout`)
+  - `vendor/breakout/game.json` <- `games/breakout/game.json` (168 B)
+  - `vendor/breakout/icon.png` <- `games/breakout/icon.png` (2,392 B, kept for provenance; not embedded)
+  - No assets folder upstream.
+- Shim addition (`tat_shim.{h,c}`): lazily allocates `466x466` polar angle/radius tables (`868,624 B` total in PSRAM) matching upstream `components/engine/polar.cpp`, returned via `api_polar_angles()` / `api_polar_radii()`, freed on `tat_shim_shutdown()`. Static `breakout.c` state is placed in `.ext_ram.bss` via `linker.lf`.
+
 ## P1 Hardware Conventions (verified on device 2026-12-25)
 - **IMU -> screen mapping** (single source of truth `TAT_IMU_CAL_WAVESHARE_S3_18` in
   `tat_shim.c`; **all future P1 games/features must follow this**):

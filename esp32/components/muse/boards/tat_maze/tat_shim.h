@@ -50,6 +50,7 @@ extern const tat_game_t tat_game_maze;
 extern const tat_game_t tat_game_pindrop;
 extern const tat_game_t tat_game_echo;
 extern const tat_game_t tat_game_jump;
+extern const tat_game_t tat_game_breakout;
 
 /* Lifecycle. fb must hold 368*368 (circle) or 368*408 (portrait) uint16_t pixels in RGB565. */
 bool tat_shim_init(const tat_game_t *game, uint16_t *fb368, tat_scale_mode_t mode);
@@ -88,6 +89,7 @@ int  tat_shim_canvas_width(void);
 int  tat_shim_canvas_height(const tat_canvas_t *c); /* NULL -> last created canvas */
 int  tat_shim_fb_height(void);                      /* 368 in circle, 408 in portrait */
 tat_present_mode_t tat_shim_present_mode(void);
+bool tat_shim_polar_ready(void);
 const uint8_t *tat_shim_canvas_pixels(void);
 uint16_t tat_shim_canvas_palette_rgb565(uint8_t idx);
 void tat_shim_set_time_us(int64_t now_us); /* optional override for host tests; -1 = system clock */

@@ -255,7 +255,8 @@ if(CONFIG_MUSE_ENABLED)
             "boards/tat_maze/tat_png.c" "boards/tat_maze/vendor/maze/maze.c"
             "boards/tat_maze/vendor/pindrop/pindrop.c"
             "boards/tat_maze/vendor/echo/echo.c"
-            "boards/tat_maze/vendor/jump/jump.c")
+            "boards/tat_maze/vendor/jump/jump.c"
+            "boards/tat_maze/vendor/breakout/breakout.c")
         list(APPEND embed "boards/tat_maze/vendor/maze/assets/ball.png"
             "boards/tat_maze/vendor/maze/assets/flag.png"
             "boards/tat_maze/vendor/jump/assets/clouds.png"
@@ -281,6 +282,9 @@ if(CONFIG_MUSE_ENABLED)
         set_source_files_properties(
             "boards/tat_maze/vendor/jump/jump.c"
             PROPERTIES COMPILE_OPTIONS "-I${COMPONENT_DIR}/boards/tat_maze/include;-Dtat_game=tat_game_jump;-Dtat_assets=tat_assets_jump")
+        set_source_files_properties(
+            "boards/tat_maze/vendor/breakout/breakout.c"
+            PROPERTIES COMPILE_OPTIONS "-I${COMPONENT_DIR}/boards/tat_maze/include;-Dtat_game=tat_game_breakout")
     elseif(CONFIG_MUSE_BOARD_WAVESHARE_C6_206)
         list(APPEND srcs "boards/board_waveshare_c6_206.c")
     elseif(CONFIG_MUSE_BOARD_SENSECAP_WATCHER)

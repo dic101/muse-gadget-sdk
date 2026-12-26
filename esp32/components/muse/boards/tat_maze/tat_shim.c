@@ -123,6 +123,9 @@ static struct {
     struct tat_sheet *sheets[MAX_SHEETS];
     struct tat_canvas *last_cv;
 
+    uint16_t *pol_a;
+    uint16_t *pol_r;
+
     bool begun;
     bool active;
 #ifdef TAT_HOST_BUILD
@@ -1082,8 +1085,41 @@ static const void *api_asset(const char *name, size_t *len)
     return NULL;
 }
 
-static const uint16_t *api_polar_angles(void) { return NULL; }
-static const uint16_t *api_polar_radii(void)  { return NULL; }
+static bool ensure_polar_tables(void)
+{
+    if (s.pol_a && s.pol_r) return true;
+    const size_t n = (size_t)TAT_SCREEN * (size_t)TAT_SCREEN;
+    uint16_t *ang = (uint16_t *)shim_psram_alloc(n * sizeof(uint16_t));
+    uint16_t *rad = (uint16_t *)shim_psram_alloc(n * sizeof(uint16_t));
+    if (!ang || !rad) {
+        shim_psram_free(ang);
+        shim_psram_free(rad);
+        api_log("polar tables PSRAM alloc failed (%u B)", (unsigned)(2 * n * sizeof(uint16_t)));
+        return false;
+    }
+    const float c = TAT_SCREEN / 2.0f;
+    const float two_pi = 2.0f * 3.14159265358979323846f;
+    const float k = 65536.0f / two_pi;
+    for (int y = 0; y < TAT_SCREEN; y++) {
+        const float dy = (float)y + 0.5f - c;
+        for (int x = 0; x < TAT_SCREEN; x++) {
+            const float dx = (float)x + 0.5f - c;
+            float a = atan2f(dy, dx);
+            if (a < 0.0f) a += two_pi;
+            const size_t i = (size_t)y * TAT_SCREEN + (size_t)x;
+            ang[i] = (uint16_t)((int)(a * k) & 0xFFFF);
+            rad[i] = (uint16_t)(sqrtf(dx * dx + dy * dy) * 16.0f);
+        }
+    }
+    s.pol_a = ang;
+    s.pol_r = rad;
+    api_log("polar tables %dx%d ready (%u B PSRAM)", TAT_SCREEN, TAT_SCREEN,
+            (unsigned)(2 * n * sizeof(uint16_t)));
+    return true;
+}
+
+static const uint16_t *api_polar_angles(void) { return ensure_polar_tables() ? s.pol_a : NULL; }
+static const uint16_t *api_polar_radii(void)  { return ensure_polar_tables() ? s.pol_r : NULL; }
 static int api_text_width(const char *str, int scale, bool bold)
 {
     return tat_font5x7_text_width(str, scale, bold);
@@ -1358,6 +1394,14 @@ void tat_shim_shutdown(void)
             s.allocs[i] = NULL;
         }
     }
+    if (s.pol_a) {
+        shim_psram_free(s.pol_a);
+        s.pol_a = NULL;
+    }
+    if (s.pol_r) {
+        shim_psram_free(s.pol_r);
+        s.pol_r = NULL;
+    }
     s.last_cv = NULL;
     s.active = false;
     s.begun = false;
@@ -1386,5 +1430,6 @@ int  tat_shim_canvas_height(const tat_canvas_t *c)
 }
 int  tat_shim_fb_height(void)      { return s.fb_h; }
 tat_present_mode_t tat_shim_present_mode(void) { return s.present; }
+bool tat_shim_polar_ready(void) { return s.pol_a != NULL && s.pol_r != NULL; }
 const uint8_t *tat_shim_canvas_pixels(void) { return s.last_cv ? s.last_cv->px : NULL; }
 uint16_t tat_shim_canvas_palette_rgb565(uint8_t idx) { return s.last_cv ? s.last_cv->pal[idx] : 0; }

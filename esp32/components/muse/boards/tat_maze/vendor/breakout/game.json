@@ -1,0 +1,13 @@
+{
+  "id": "breakout",
+  "name": "BREAKOUT",
+  "author": "Tilt-a-tron",
+  "version": 2,
+  "api_major": 1,
+  "api_minor": 3,
+  "accent": [
+    255,
+    210,
+    63
+  ]
+}

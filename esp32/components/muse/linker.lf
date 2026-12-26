@@ -27,11 +27,12 @@ entries:
 archive: libmuse.a
 entries:
     if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
-        # Marble Maze (#18), Pin Drop (#19), Sky Jump (#21): keep static game/shim state in PSRAM
+        # Marble Maze (#18), Pin Drop (#19), Sky Jump (#21), Breakout (#25): keep static game/shim state in PSRAM
         # even when CONFIG_MUSE_STATIC_BUFFERS_IN_PSRAM is off.
         maze (muse_extram_bss)
         pindrop (muse_extram_bss)
         jump (muse_extram_bss)
+        breakout (muse_extram_bss)
         tat_shim (muse_extram_bss)
         sp1_maze (muse_extram_bss)
     if MUSE_STATIC_BUFFERS_IN_PSRAM = y:

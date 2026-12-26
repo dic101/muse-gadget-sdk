@@ -5,6 +5,7 @@
 
 #include <stdatomic.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -276,12 +277,19 @@ static void sp1_tat_open(const tat_game_t *game, tat_present_mode_t present)
         lv_obj_remove_flag(bot, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(bot, LV_OBJ_FLAG_CLICKABLE);
 
-        s_best_lbl = lv_label_create(bot);
-        lv_label_set_text_fmt(s_best_lbl, "BEST %d", tat_shim_best());
-        lv_obj_set_style_text_font(s_best_lbl, &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_color(s_best_lbl, lv_color_hex(0x8ecae6), 0);
-        lv_obj_remove_flag(s_best_lbl, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_align(s_best_lbl, LV_ALIGN_LEFT_MID, 12, 0);
+        const bool no_best = (game->id && strcmp(game->id, "breakout") == 0);
+        lv_obj_t *bot_left = lv_label_create(bot);
+        if (no_best) {
+            lv_label_set_text(bot_left, "PWR: MODE");
+            s_best_lbl = NULL;
+        } else {
+            lv_label_set_text_fmt(bot_left, "BEST %d", tat_shim_best());
+            s_best_lbl = bot_left;
+        }
+        lv_obj_set_style_text_font(bot_left, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(bot_left, lv_color_hex(0x8ecae6), 0);
+        lv_obj_remove_flag(bot_left, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_align(bot_left, LV_ALIGN_LEFT_MID, 12, 0);
 
         lv_obj_t *hint = lv_label_create(bot);
         lv_label_set_text(hint, "SWIPE L: MENU  BOOT: EXIT");
@@ -309,7 +317,8 @@ static void sp1_tat_open(const tat_game_t *game, tat_present_mode_t present)
 void sp1_maze_open(void)    { sp1_tat_open(&tat_game_maze, TAT_PRESENT_CIRCLE); }
 void sp1_pindrop_open(void) { sp1_tat_open(&tat_game_pindrop, TAT_PRESENT_CIRCLE); }
 void sp1_echo_open(void)    { sp1_tat_open(&tat_game_echo, TAT_PRESENT_CIRCLE); }
-void sp1_jump_open(void)    { sp1_tat_open(&tat_game_jump, TAT_PRESENT_PORTRAIT); }
+void sp1_jump_open(void)     { sp1_tat_open(&tat_game_jump, TAT_PRESENT_PORTRAIT); }
+void sp1_breakout_open(void) { sp1_tat_open(&tat_game_breakout, TAT_PRESENT_CIRCLE); }
 
 void sp1_maze_close(void)
 {
