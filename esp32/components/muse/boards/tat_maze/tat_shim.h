@@ -42,6 +42,7 @@ extern const tat_imu_cal_t TAT_IMU_CAL_WAVESHARE_S3_18;
 /* Compiled with -Dtat_game=tat_game_<id> so vendored sources stay unmodified. */
 extern const tat_game_t tat_game_maze;
 extern const tat_game_t tat_game_pindrop;
+extern const tat_game_t tat_game_echo;
 
 /* Lifecycle. fb368 must hold 368*368 uint16_t pixels in native RGB565 (LV_COLOR_FORMAT_RGB565). */
 bool tat_shim_init(const tat_game_t *game, uint16_t *fb368, tat_scale_mode_t mode);

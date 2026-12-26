@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "tat/tat_api.h"
+#include "tat_audio.h"
 #include "tat_png.h"
 
 #ifdef TAT_HOST_BUILD
@@ -797,14 +798,15 @@ static tat_menu_row_t api_menu_sound_row(void)
 static void api_menu_toggle_sound(void)
 {
     s.volume = (s.volume > 0) ? 0 : 2;
-    api_log("sound toggled -> %d (tones stubbed on P1; see tat_shim.c)", s.volume);
+    if (s.volume == 0) tat_audio_stop();
+    api_log("sound toggled -> %d", s.volume);
 }
 
-/* ---------------------------------------------------------------- audio (stubbed for voice safety) */
+/* ---------------------------------------------------------------- audio (ES8311 via tat_audio, Option A) */
 
-/* Intentionally stubbed: on P1, muse_voice owns ES8311 codec power and I2S TX/RX
- * arbitration. Keeping tones as a no-op guarantees zero voice/audio regression for
- * this spike (dic101/puck-lab#18). */
+/* On P1, tat_audio plays tones through a PSRAM-stack synth task using
+ * mutex-guarded muse_audio_write_chained(), yielding immediately if Muse voice
+ * leaves IDLE or rests codecs (dic101/puck-lab#20, Option A). */
 static void api_tone(const tat_tone_t *t)
 {
     if (s.volume > 0) {
@@ -812,7 +814,7 @@ static void api_tone(const tat_tone_t *t)
 #ifdef TAT_HOST_BUILD
         if (t && s_host_tone_cb) s_host_tone_cb(t);
 #else
-        (void)t;
+        if (t) tat_audio_play(t, s.volume);
 #endif
     }
 }
@@ -1228,6 +1230,7 @@ void tat_shim_step(float dt)
 
 void tat_shim_shutdown(void)
 {
+    tat_audio_stop();
     if ((!s.begun && !s.active) || !s.game) return;
     if (s.game->leave) s.game->leave();
     if (s.game->unload) s.game->unload();

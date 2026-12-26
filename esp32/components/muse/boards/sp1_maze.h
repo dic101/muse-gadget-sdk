@@ -13,6 +13,7 @@ extern "C" {
 /* LVGL task only. */
 void sp1_maze_open(void);
 void sp1_pindrop_open(void);
+void sp1_echo_open(void);
 void sp1_maze_close(void);
 void sp1_maze_poll_exit(void);
 

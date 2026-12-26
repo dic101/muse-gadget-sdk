@@ -24,6 +24,13 @@
   - `vendor/pindrop/icon.png` <- `games/pindrop/icon.png` (1,378 B, kept for provenance; not embedded)
   - No assets folder upstream.
 
+## Echo (`dic101/puck-lab#20`, added 2026-12-25)
+- Vendored verbatim from `PartiallyFrozen/tilt-a-tron` @ `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT, Copyright (c) 2026 PartiallyFrozen):
+  - `vendor/echo/echo.c` <- `games/echo/echo.c` (17,255 B — **zero local modifications**; compiled with `-Dtat_game=tat_game_echo`)
+  - `vendor/echo/game.json` <- `games/echo/game.json` (160 B)
+  - `vendor/echo/icon.png` <- `games/echo/icon.png` (1,491 B, kept for provenance; not embedded)
+  - No assets folder upstream.
+
 ## P1 Hardware Conventions (verified on device 2026-12-25)
 - **IMU -> screen mapping** (single source of truth `TAT_IMU_CAL_WAVESHARE_S3_18` in
   `tat_shim.c`; **all future P1 games/features must follow this**):
@@ -38,5 +45,6 @@
 ## Porting layer (written for P1 / Muse Gadget SDK)
 - `tat_font5x7.c` — classic 5x7 ASCII bitmap font matching upstream `font5x7.cpp`.
 - `tat_png.h` / `tat_png.c` — minimal 8-bit PNG decoder (ESP32 ROM `miniz.h` on target; `-lz` on host).
-- `tat_shim.h` / `tat_shim.c` — minimal `tat_api_t` shim (canvas/sprites, circular 368x368 letterbox presenter, virtual 466x466 touch inverse-map + gestures, pause menu, NVS `tat_maze` saves, single named IMU calibration constant, ES8311 tone stub).
+- `tat_shim.h` / `tat_shim.c` — minimal `tat_api_t` shim (canvas/sprites, circular 368x368 letterbox presenter, virtual 466x466 touch inverse-map + gestures, pause menu, NVS `tat_<id>` saves, single named IMU calibration constant, ES8311 tone playback via `tat_audio`).
+- `tat_audio.h` / `tat_audio.c` — polyphonic square/triangle/noise synth (`#20` Option A): runs on a PSRAM-stack task writing 20 ms chunks through mutex-guarded `muse_audio_write_chained()`, yielding immediately when Muse voice leaves IDLE or rests the codecs. Zero changes to `muse_voice.c`.
 - `../sp1_maze.h` / `../sp1_maze.c` — LVGL overlay, top/bottom 40px HUD bars, ~60 Hz timer, and button/sleep coordination.

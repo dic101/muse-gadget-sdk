@@ -4164,6 +4164,7 @@ static void sp1_music_cb(lv_event_t *e)
 
 static lv_point_t s_maze_press_pt;
 static lv_point_t s_pindrop_press_pt;
+static lv_point_t s_echo_press_pt;
 static void sp1_maze_open_cb(lv_event_t *e)
 {
     lv_point_t pt = {0, 0};
@@ -4190,6 +4191,20 @@ static void sp1_pindrop_open_cb(lv_event_t *e)
     if (dx > 48 || dx < -48 || dy > 48 || dy < -48) return;
     ESP_LOGI(TAG, "games page: open Pin Drop");
     sp1_pindrop_open();
+}
+
+static void sp1_echo_open_cb(lv_event_t *e)
+{
+    lv_point_t pt = {0, 0};
+    if (s_indev) lv_indev_get_point(s_indev, &pt);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        s_echo_press_pt = pt;
+        return;
+    }
+    int dx = pt.x - s_echo_press_pt.x, dy = pt.y - s_echo_press_pt.y;
+    if (dx > 48 || dx < -48 || dy > 48 || dy < -48) return;
+    ESP_LOGI(TAG, "games page: open Echo");
+    sp1_echo_open();
 }
 
 static void sp1_games_build(void)
@@ -4233,6 +4248,22 @@ static void sp1_games_build(void)
     lv_obj_set_style_text_color(pl, lv_color_hex(0xe43e60), 0);
     lv_obj_remove_flag(pl, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_center(pl);
+    lv_obj_t *echo_btn = lv_button_create(s_games);
+    lv_obj_add_flag(echo_btn, LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_set_size(echo_btn, 168, 52);
+    lv_obj_set_ext_click_area(echo_btn, 6);
+    lv_obj_align(echo_btn, LV_ALIGN_TOP_LEFT, 12, 96);
+    lv_obj_set_style_bg_color(echo_btn, lv_color_hex(0x12281c), 0);
+    lv_obj_set_style_border_color(echo_btn, lv_color_hex(0x3cdc78), 0);
+    lv_obj_set_style_border_width(echo_btn, 2, 0);
+    lv_obj_set_style_radius(echo_btn, 14, 0);
+    lv_obj_add_event_cb(echo_btn, sp1_echo_open_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(echo_btn, sp1_echo_open_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_t *el = lv_label_create(echo_btn);
+    lv_label_set_text(el, "Echo");
+    lv_obj_set_style_text_color(el, lv_color_hex(0x3cdc78), 0);
+    lv_obj_remove_flag(el, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(el);
     static const uint32_t cols[SP1_BALLS] = {0xffffff,0xdfefff,0xffffff,0xc1272d,0xffffff,0x2e7d46,0xffffff,0xdfefff,0xffffff,0xf4aaa0};
     for (int i = 0; i < SP1_BALLS; i++) {
         float r = 12 + (i % 4) * 5;

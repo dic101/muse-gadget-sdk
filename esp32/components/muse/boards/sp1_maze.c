@@ -285,6 +285,7 @@ static void sp1_tat_open(const tat_game_t *game)
 
 void sp1_maze_open(void)    { sp1_tat_open(&tat_game_maze); }
 void sp1_pindrop_open(void) { sp1_tat_open(&tat_game_pindrop); }
+void sp1_echo_open(void)    { sp1_tat_open(&tat_game_echo); }
 
 void sp1_maze_close(void)
 {

@@ -58,6 +58,9 @@ static int64_t s_short_logged_us;   /* each refused open logs, at most once in 1
 /* Opening, closing and the volume and gain setters, which other tasks call:
  * with a board-switched codec supply, none may reach a codec mid-switch. */
 static SemaphoreHandle_t s_lock;
+/* Guards s_out_stereo + esp_codec_dev_write so secondary tone playback
+ * (e.g. Tilt-a-tron game SFX) cannot race muse_voice. Lock order: s_lock -> s_tx_lock. */
+static SemaphoreHandle_t s_tx_lock;
 static int16_t s_in_stereo[MUSE_AUDIO_CHUNK * CHANNELS];
 static int16_t s_in_mono[MUSE_AUDIO_CHUNK];
 static int16_t s_out_stereo[MUSE_AUDIO_CHUNK * CHANNELS];
@@ -276,6 +279,8 @@ esp_err_t muse_audio_init(int volume, int mic_gain_db)
 {
     s_lock = xSemaphoreCreateMutex();
     ESP_RETURN_ON_FALSE(s_lock, ESP_ERR_NO_MEM, TAG, "audio lock");
+    s_tx_lock = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(s_tx_lock, ESP_ERR_NO_MEM, TAG, "audio tx lock");
     esp_err_t err;
     if (muse_board->mic_init) {
         err = muse_board->mic_init();
@@ -367,6 +372,9 @@ void muse_audio_power(bool on)
     if (on) {
         open_locked();
     } else {
+        if (s_tx_lock) {
+            xSemaphoreTake(s_tx_lock, portMAX_DELAY);
+        }
         if (muse_board->audio_power) {
             muse_board->audio_power(false);
         }
@@ -375,6 +383,9 @@ void muse_audio_power(bool on)
             esp_codec_dev_close(s_mic);
         }
         s_open = false;
+        if (s_tx_lock) {
+            xSemaphoreGive(s_tx_lock);
+        }
         codec_power(false);
     }
     esp_log_level_set("i2s_common", lvl);
@@ -678,6 +689,15 @@ esp_err_t muse_audio_write_chained(const int16_t *mono, size_t frames)
     }
     /* Speaker off still plays silence at the same pace, so captions timed to
      * the audio scroll as if it were heard. */
+    if (s_tx_lock) {
+        xSemaphoreTake(s_tx_lock, portMAX_DELAY);
+    }
+    if (!s_open) {
+        if (s_tx_lock) {
+            xSemaphoreGive(s_tx_lock);
+        }
+        return closed_wait(frames);
+    }
     while (frames) {
         bool mute = mirror_only || !muse_settings_speaker_on() || muse_motion_quiet();
         /* Pieces that stay in one DMA buffer, so a barge-in's clear knows where each went (muse_audio_tx.h). */
@@ -687,11 +707,17 @@ esp_err_t muse_audio_write_chained(const int16_t *mono, size_t frames)
             s_out_stereo[2 * i + 1] = mute ? 0 : mono[i];
         }
         if (esp_codec_dev_write(s_spk, s_out_stereo, n * CHANNELS * sizeof(int16_t)) != ESP_CODEC_DEV_OK) {
+            if (s_tx_lock) {
+                xSemaphoreGive(s_tx_lock);
+            }
             return ESP_FAIL;
         }
         muse_audio_tx_note_write(mono, n, mute);   /* in the DMA now: what a clear can hand back */
         mono += n;
         frames -= n;
+    }
+    if (s_tx_lock) {
+        xSemaphoreGive(s_tx_lock);
     }
     return ESP_OK;
 }
