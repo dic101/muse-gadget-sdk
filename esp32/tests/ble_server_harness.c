@@ -631,7 +631,8 @@ void muse_restart_soon(muse_restart_why_t why) {}
 void muse_boot_mark(const char *name) {}
 void muse_local_press_link_new(void) {}
 void stack_monitor_record(stack_monitor_t *state) {}
-bool config_setup_complete(void) { return false; }
+static bool h_setup_complete = false;
+bool config_setup_complete(void) { return h_setup_complete; }
 bool app_resetup_open(void) { return false; }
 void factory_test_on_disconnect(void) {}
 
@@ -1363,6 +1364,63 @@ static void scenario_safe_link_write(void) {
     CHECK(h_wire_mark() == wire, "a refused write was answered");
 }
 
+static bool h_companion_priority = false;
+static const uint8_t h_chowgym_uuid[16] = {
+    0x4b, 0x91, 0x31, 0xc3, 0xc9, 0xc5, 0xcc, 0x8f,
+    0x9e, 0x45, 0xb5, 0x1f, 0x01, 0xc2, 0xaf, 0x4f,
+};
+static bool h_chowgym_wants(void) { return true; }
+static bool h_chowgym_prio(void) { return h_companion_priority; }
+
+/* Companion adv_name rides in scan response on the companion turn; Link keeps
+ * H_NAME; priority_advertising stops rotating after setup complete; SAFE
+ * overrides adv_name with SAFE-. */
+static void scenario_companion_adv_name(void) {
+    h_setup_complete = true;
+    /* Mirror P1: slot 0 is a GATT-only companion (like muse_ble, no adv_uuid128),
+     * slot 1 is ChowGym with its own UUID, adv_name, and priority hook. */
+    ble_companion_t gatt_only = {
+        .svcs = h_companion_svcs,
+    };
+    ble_companion_t c = {
+        .svcs = h_companion_svcs,
+        .adv_uuid128 = h_chowgym_uuid,
+        .wants_advertising = h_chowgym_wants,
+        .adv_name = "ChowGym-Trampoline",
+        .priority_advertising = h_chowgym_prio,
+    };
+    ble_server_set_companion(&gatt_only);
+    ble_server_set_companion(&c);
+    ble_server_set_companion_advertising(true);
+    ble_server_start(H_NAME, &h_callbacks);
+    CHECK(ble_hs_cfg.sync_cb != NULL, "no host sync callback");
+    if (ble_hs_cfg.sync_cb) ble_hs_cfg.sync_cb();
+    CHECK(h_nadvs > 0, "no initial advertisement");
+    CHECK(strcmp(h_advs[h_nadvs - 1].name, H_NAME) == 0,
+          "Link turn advertised \"%s\", expected \"%s\"", h_advs[h_nadvs - 1].name, H_NAME);
+    CHECK(s_adv_link && s_adv_other != NULL, "expected rotation between Link and companion");
+
+    /* Turn flips to companion -> scan response carries companion adv_name. */
+    struct ble_gap_event ev = { .type = BLE_GAP_EVENT_ADV_COMPLETE };
+    ev.adv_complete.reason = BLE_HS_ETIMEOUT;
+    h_gap(&ev);
+    CHECK(strcmp(h_advs[h_nadvs - 1].name, "ChowGym-Trampoline") == 0,
+          "companion turn advertised \"%s\", expected \"ChowGym-Trampoline\"", h_advs[h_nadvs - 1].name);
+
+    /* Priority suppresses Link rotation while setup is complete. */
+    h_companion_priority = true;
+    ble_server_refresh_advertising();
+    CHECK(!s_adv_link && s_adv_other != NULL, "priority did not suppress Link rotation");
+    CHECK(strcmp(h_advs[h_nadvs - 1].name, "ChowGym-Trampoline") == 0,
+          "priority advertised \"%s\", expected \"ChowGym-Trampoline\"", h_advs[h_nadvs - 1].name);
+
+    /* SAFE mode overrides adv_name. */
+    ble_server_set_safe_identity(true);
+    ble_server_refresh_advertising();
+    CHECK(h_safe_name(h_advs[h_nadvs - 1].name),
+          "SAFE mode did not override adv_name: \"%s\"", h_advs[h_nadvs - 1].name);
+}
+
 int main(int argc, char **argv) {
     static const struct {
         const char *name;
@@ -1380,6 +1438,7 @@ int main(int argc, char **argv) {
         { "safe_adv_refused", scenario_safe_adv_refused },
         { "safe_link_write", scenario_safe_link_write },
         { "provision_auth", scenario_provision_auth },
+        { "companion_adv_name", scenario_companion_adv_name },
     };
     h_verbose = getenv("BLE_SERVER_HARNESS_LOG") != NULL;
     for (size_t i = 0; argc == 2 && i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {

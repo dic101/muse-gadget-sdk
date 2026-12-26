@@ -123,7 +123,13 @@ static bool s_bench_pause_co_ready;
 // paced one (the companion's, set up), at s_adv_paced_fast.
 static adv_pace_t s_adv_pace;
 static bool s_adv_paced, s_adv_paced_fast;
-#if CONFIG_MUSE_GADGET_BLE_AUDIO
+#if (defined(CONFIG_MUSE_GADGET_BLE_AUDIO) && CONFIG_MUSE_GADGET_BLE_AUDIO) || \
+    (defined(CONFIG_MUSE_BOARD_WAVESHARE_S3_18) && CONFIG_MUSE_BOARD_WAVESHARE_S3_18)
+#define HAS_ADV_PACE 1
+#else
+#define HAS_ADV_PACE 0
+#endif
+#if HAS_ADV_PACE
 static struct ble_npl_callout s_adv_pace_co;
 static bool s_adv_pace_co_ready, s_adv_pace_logged_fast;
 #endif
@@ -157,7 +163,7 @@ static resetup_gap_t s_prompt_gap;   /* the re-setup prompt's connection and las
 #else
 #define RESETUP_EXEMPT false
 #endif
-#define MAX_COMPANIONS 2
+#define MAX_COMPANIONS 3
 static ble_companion_t s_companions[MAX_COMPANIONS];
 static int s_ncompanions = 0;
 static bool s_companion_advertising = false;
@@ -1226,12 +1232,10 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg) {
 
 // The companion whose UUID wants advertising now, if any.
 static const ble_companion_t *advertised_companion(void) {
-#if CONFIG_MUSE_GADGET_BLE_AUDIO   // only the musegadgets companion (mg_glue.c) has its own UUID
     for (int i = 0; i < s_ncompanions; i++) {
         const ble_companion_t *c = &s_companions[i];
         if (c->adv_uuid128 && c->wants_advertising && c->wants_advertising()) return c;
     }
-#endif
     return NULL;
 }
 
@@ -1246,7 +1250,7 @@ static bool bench_setup_adv(void) {
 // What advertising should carry now: Link setup's UUID (link), a companion's
 // (other), both taking turns, or nothing (returns false).
 static bool advertising_wanted(bool *link, const ble_companion_t **other) {
-    // A companion with its own UUID (musegadgets) is found after setup too.
+    // A companion with its own UUID (musegadgets, ChowGym) is found after setup too.
     *other = advertised_companion();
     *link = true;
     // The companion service keeps the device visible after setup.
@@ -1260,6 +1264,13 @@ static bool advertising_wanted(bool *link, const ble_companion_t **other) {
             if (config_setup_complete()) return false;
             if (!s_advertising_enabled) return false;
         }
+    }
+    if (config_setup_complete() && !bench_setup_adv() && *other
+        && (*other)->priority_advertising && (*other)->priority_advertising()) {
+        // User opened the companion's UI (e.g. P1 Trampoline screen): stop
+        // rotating with Link companion advertising without affecting unpaired
+        // Link setup or active connections.
+        *link = false;
     }
     return true;
 }
@@ -1347,7 +1358,7 @@ static void start_advertising(void) {
     }
 
     static char safe_name[32];
-    const char *name = s_device_name;
+    const char *name = (show_other && other->adv_name) ? other->adv_name : s_device_name;
     if (s_safe_identity) {
         // No UUIDs, no Link flags: nothing a Muse scan matches.
         memset(&adv, 0, sizeof(adv));
@@ -1482,7 +1493,7 @@ bool ble_server_muse_gatt_refused(void) {
     return s_safe_identity && s_safe_public;
 }
 
-#if CONFIG_MUSE_GADGET_BLE_AUDIO
+#if HAS_ADV_PACE
 // On the NimBLE host task: the fast window started or ended. A running
 // paced advertisement restarts at the interval due now; at the end, the
 // slow set (logged).
@@ -1507,10 +1518,10 @@ static void adv_pace_event(struct ble_npl_event *ev) {
 
 // A fast window for 30 s from now (boot, a disconnect, a talk press
 // with no app connected), re-armed by each trigger. Any task: the host task
-// applies it. Without BLE gadget audio nothing is paced (no companion has a
-// UUID of its own): no window, no log.
+// applies it. Without BLE gadget audio or SP1 ChowGym nothing is paced:
+// no window, no log.
 static void adv_pace_fast_now(const char *why) {
-#if CONFIG_MUSE_GADGET_BLE_AUDIO
+#if HAS_ADV_PACE
     if (!s_started || s_shutting_down) return;
     if (!s_adv_pace_co_ready) {
         ble_npl_callout_init(&s_adv_pace_co, nimble_port_get_dflt_eventq(), adv_pace_event, NULL);

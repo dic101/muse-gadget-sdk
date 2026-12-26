@@ -66,6 +66,9 @@
 #include "wifi_mgr.h"
 
 #include "muse_ble.h"
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+#include "boards/sp1_chowgym_ble.h"
+#endif
 #include "muse_board.h"
 #include "muse_input.h"
 #include "muse_ui.h"
@@ -1024,6 +1027,18 @@ void muse_glue_start(void) {
         .on_gap_event = muse_ble_gap_event,
     };
     ble_server_set_companion(&companion);
+#if CONFIG_MUSE_BOARD_WAVESHARE_S3_18
+    sp1_chowgym_ble_set_adv_hooks(ble_server_refresh_advertising, ble_server_adv_fast);
+    ble_companion_t chowgym = {
+        .svcs = sp1_chowgym_ble_services(),
+        .on_gap_event = sp1_chowgym_ble_gap_event,
+        .adv_uuid128 = sp1_chowgym_ble_adv_uuid128(),
+        .wants_advertising = sp1_chowgym_ble_wants_advertising,
+        .adv_name = sp1_chowgym_ble_adv_name(),
+        .priority_advertising = sp1_chowgym_ble_priority_advertising,
+    };
+    ble_server_set_companion(&chowgym);
+#endif
     // Pinned to the UI core, so the display's SPI interrupt, set up in it,
     // lands beside the task that sends to the display (muse_lcd_bands.h).
     if (muse_task_slot_run(&s_boot_slot, boot_task, "muse_boot", 8192, NULL, 5, NULL, MUSE_UI_CORE) != pdPASS

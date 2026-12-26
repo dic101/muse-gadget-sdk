@@ -105,6 +105,9 @@ class BleServerTest(unittest.TestCase):
     def test_provision_carries_the_networks_kind_as_the_app_names_it(self) -> None:
         self.scenario("provision_auth")
 
+    def test_companion_adv_name_and_priority(self) -> None:
+        self.scenario("companion_adv_name")
+
 
 if __name__ == "__main__":
     unittest.main()

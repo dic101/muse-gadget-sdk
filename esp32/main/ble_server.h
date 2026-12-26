@@ -87,6 +87,13 @@ typedef struct {
     // identity stops advertising until it beats again (the SAFE identity
     // keeps advertising). May be NULL.
     bool (*stalled)(void);
+    // Optional scan-response Complete Local Name used on this companion's
+    // advertising turn (NULL keeps the server's device_name).
+    const char *adv_name;
+    // Optional: when true and setup is complete (not !SETUP ADV), advertise
+    // this companion without alternating with Link companion advertising.
+    // Never suppresses unpaired Link setup or drops an active connection.
+    bool (*priority_advertising)(void);
 } ble_companion_t;
 
 // Adds a companion (NULL clears them).

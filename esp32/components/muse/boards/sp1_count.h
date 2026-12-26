@@ -15,6 +15,23 @@
 #define SP1_AUTO_END_MS 20000
 #define SP1_MIN_SESSION 5
 
+/* Frozen MVP2c telemetry + pause constants (puck-lab trampoline-mvp2-ble.ino). */
+#define SP1_AIR_MG 500
+#define SP1_PEAK_END_MG 1200
+#define SP1_PAUSE_AUTO_END_MS (10u * 60u * 1000u)
+
+typedef struct {
+    uint16_t last_airtime_ms;
+    uint16_t last_peak_g_mg;
+    uint16_t max_height_mm;
+    uint16_t max_peak_g_mg;
+    uint16_t best_airtime_ms;
+    bool air_active;
+    uint32_t air_start_ms;
+    bool peak_tracking;
+    int32_t peak_track_mg;
+} sp1_stats_t;
+
 typedef struct {
     uint32_t count;
     uint32_t duration_ms;   /* workout elapsed (excl. pause, excl. quiet tail) */
@@ -29,6 +46,11 @@ typedef struct {
     uint32_t start_ms;
     uint32_t last_count_ms;
     int32_t peak_mg;
+    /* Volatile runtime tuning (0 = frozen default). Never persisted. */
+    uint16_t arm_mg;
+    uint16_t count_mg;
+    uint16_t lockout_ms;
+    sp1_stats_t stats;
 } sp1_count_t;
 
 /* Event flags returned by the update functions. */
@@ -56,9 +78,21 @@ typedef struct {
     uint32_t segment_start_ms;  /* start of the current counting segment */
     uint32_t paused_at_ms;
     uint32_t last_activity_ms;  /* session start or last counted bounce */
+    uint32_t last_bounce_elapsed_ms; /* counting elapsed at last bounce */
+    /* Volatile runtime tuning (preserved across sessions, reset on boot). */
+    uint16_t arm_mg;
+    uint16_t count_mg;
+    uint16_t lockout_ms;
 } sp1_workout_t;
 
 void sp1_workout_init(sp1_workout_t *w);
+/* Reset workout to IDLE (clears count/stats/elapsed), preserving volatile tuning. */
+void sp1_workout_reset(sp1_workout_t *w);
+/* Update volatile runtime tuning (caller validates ranges). */
+void sp1_workout_set_thresholds(sp1_workout_t *w, uint16_t arm_mg, uint16_t count_mg);
+void sp1_workout_set_lockout(sp1_workout_t *w, uint16_t lockout_ms);
+void sp1_workout_get_tuning(const sp1_workout_t *w, uint16_t *arm_mg,
+                            uint16_t *count_mg, uint16_t *lockout_ms);
 /* idle -> counting. False if not idle. */
 bool sp1_workout_start(sp1_workout_t *w, uint32_t now_ms);
 /* counting -> paused. False if not counting. */

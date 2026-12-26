@@ -248,6 +248,7 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "boards/board_waveshare_s3_18.c" "boards/muse_lcd_bands.c"
             "boards/qmi8658_motion.c" "boards/sp1_count.c" "boards/sp1_trampoline.c"
             "boards/sp1_identity.c" "boards/sp1_ble_scanner.c" "boards/sp1_display.c" "boards/sp1_sd.c"
+            "boards/sp1_chowgym_proto.c" "boards/sp1_chowgym_ble.c"
             "boards/chowgym_icon.c"
             "boards/sp1_maze.c" "boards/tat_maze/tat_shim.c" "boards/tat_maze/tat_font5x7.c"
             "boards/tat_maze/tat_png.c" "boards/tat_maze/vendor/maze/maze.c"

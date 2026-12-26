@@ -54,3 +54,36 @@ void sp1_trampoline_open_picker(void);
  * For avatar roll / snowball gravity — never read IMU directly elsewhere. */
 typedef struct { int32_t x, y, z, mag; uint32_t now_ms; } sp1_accel_t;
 bool sp1_trampoline_accel_snapshot(sp1_accel_t *out);
+
+/* ---- ChowGym-Trampoline BLE control/telemetry interface (puck-lab#23) ---- */
+typedef enum {
+    SP1_BLE_STATE_IDLE = 0,
+    SP1_BLE_STATE_COUNTING = 1,
+    SP1_BLE_STATE_DONE = 2,
+    SP1_BLE_STATE_PAUSED = 3,
+} sp1_ble_state_t;
+
+typedef struct {
+    sp1_ble_state_t wire_state;
+    uint32_t count;
+    uint32_t elapsed_s;
+    uint16_t last_airtime_ms;
+    uint16_t last_peak_g_mg;
+    uint16_t max_height_mm;
+    uint16_t max_peak_g_mg;
+    uint16_t arm_mg;
+    uint16_t trig_mg;
+    uint16_t lockout_ms;
+} sp1_ble_snapshot_t;
+
+bool sp1_trampoline_ble_start(void);
+bool sp1_trampoline_ble_stop(void);
+bool sp1_trampoline_ble_pause(const char *why);
+bool sp1_trampoline_ble_resume(void);
+void sp1_trampoline_ble_reset(void);
+void sp1_trampoline_ble_set_thresholds(uint16_t arm_mg, uint16_t trig_mg);
+void sp1_trampoline_ble_set_lockout(uint16_t lockout_ms);
+/* Lock-protected snapshot with NO I2C/PMU/LVGL calls (safe from NimBLE host). */
+void sp1_trampoline_ble_snapshot(sp1_ble_snapshot_t *out);
+/* True while the user is in the Trampoline card flow or a workout is active. */
+bool sp1_trampoline_ble_priority(void);

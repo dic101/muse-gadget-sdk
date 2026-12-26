@@ -23,6 +23,7 @@
 #include "muse_wifi.h"    /* Mini online/offline label in the picker */
 #include "qmi8658_motion.h"
 #include "sp1_display.h" /* card overlay takes precedence */
+#include "sp1_chowgym_ble.h"
 #include "sp1_gesture.h"
 #include "sp1_identity.h" /* ChowGym #104: athlete picker + Mini sync */
 
@@ -32,6 +33,23 @@ static SemaphoreHandle_t s_lock;
 static sp1_workout_t s_workout;
 static sp1_history_entry_t s_history[SP1_HISTORY_MAX];
 static int s_history_n;  /* valid entries, newest at [0] */
+
+/* Session ownership (puck-lab#23): a BLE-started session belongs to the
+ * phone app (which syncs to Mini itself); a puck-started session syncs here. */
+typedef enum {
+    SP1_SRC_PUCK = 0,
+    SP1_SRC_BLE_APP = 1,
+} sp1_session_src_t;
+static sp1_session_src_t s_session_src;
+
+/* Last completed session snapshot for BLE wire state DONE (cleared on START/RESET). */
+typedef struct {
+    bool active;
+    uint32_t count;
+    uint32_t elapsed_ms;
+    sp1_stats_t stats;
+} ble_done_t;
+static ble_done_t s_ble_done;
 
 static uint32_t now_ms(void)
 {
@@ -346,7 +364,8 @@ static void overlay_render_lvgl(void)
         lv_label_set_text(s_state_lbl,
                           st.state == SP1_PAUSED ? "PAUSED" : "TRAMPOLINE");
         lv_label_set_text(s_athlete_lbl,
-                          s_athlete_name[0] ? s_athlete_name : "Guest");
+                          s_session_src == SP1_SRC_BLE_APP ? "Phone (BLE)" :
+                          (s_athlete_name[0] ? s_athlete_name : "Guest"));
         lv_label_set_text(s_pause_lbl,
                           st.state == SP1_PAUSED ? "Resume" : "Pause");
         lv_label_set_text_fmt(s_count_lbl, "%u", (unsigned)st.count);
@@ -357,6 +376,7 @@ static void overlay_render_lvgl(void)
          * stays centered. */
         lv_obj_align(s_count_lbl, LV_ALIGN_CENTER, 0, -84);
         muse_state_set_asleep(false);
+        sp1_chowgym_ble_on_ui_change(true);
         return;
     }
     int flow = s_flow;
@@ -367,6 +387,7 @@ static void overlay_render_lvgl(void)
         if (s_start) lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN);
         picker_update_lvgl();
         muse_state_set_asleep(false);
+        sp1_chowgym_ble_on_ui_change(true);
         return;
     }
     if (flow == FLOW_PIN) {
@@ -376,6 +397,7 @@ static void overlay_render_lvgl(void)
         if (s_start) lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN);
         pin_sync_lvgl();
         muse_state_set_asleep(false);
+        sp1_chowgym_ble_on_ui_change(true);
         return;
     }
     if (flow == FLOW_START) {
@@ -385,12 +407,14 @@ static void overlay_render_lvgl(void)
         if (s_pin) lv_obj_add_flag(s_pin, LV_OBJ_FLAG_HIDDEN);
         start_update_lvgl();
         muse_state_set_asleep(false);
+        sp1_chowgym_ble_on_ui_change(true);
         return;
     }
     if (s_overlay) lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
     if (s_picker) lv_obj_add_flag(s_picker, LV_OBJ_FLAG_HIDDEN);
     if (s_pin) lv_obj_add_flag(s_pin, LV_OBJ_FLAG_HIDDEN);
     if (s_start) lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN);
+    sp1_chowgym_ble_on_ui_change(sp1_trampoline_ble_priority());
 }
 
 static void overlay_update_lvgl(const char *arg)
@@ -952,12 +976,20 @@ static void pin_sync_lvgl(void)
 }
 
 /* ---- Session end: history + summary to Matty ---- */
-static void session_ended(const sp1_session_t *ended, const char *how)
+static void session_ended(const sp1_session_t *ended, const char *how,
+                          const sp1_stats_t *ble_stats, uint32_t ble_elapsed_ms)
 {
     ESP_LOGI(TAG, "session end (%s): %u bounces, %u ms, peak %d mg%s", how,
              (unsigned)ended->count, (unsigned)ended->duration_ms,
              (int)ended->peak_mg, ended->discarded ? " (discarded <5)" : "");
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    sp1_session_src_t src = s_session_src;
+    s_ble_done = (ble_done_t){
+        .active = true,
+        .count = ended->count,
+        .elapsed_ms = ble_elapsed_ms,
+        .stats = ble_stats ? *ble_stats : (sp1_stats_t){ 0 },
+    };
     memmove(&s_history[1], &s_history[0],
             sizeof(s_history) - sizeof(s_history[0]));
     s_history[0] = (sp1_history_entry_t){
@@ -971,6 +1003,11 @@ static void session_ended(const sp1_session_t *ended, const char *how)
     xSemaphoreGive(s_lock);
 
     overlay_post();
+    sp1_chowgym_ble_notify_state_change();
+    if (src == SP1_SRC_BLE_APP) {
+        ESP_LOGI(TAG, "BLE-owned session ended — skipping puck Mini sync (phone owns sync)");
+        return;
+    }
     if (ended->discarded) return;
     /* ChowGym #104: attribute the kept session to the picked athlete and
      * queue it for the Mini (offline-safe, idempotent UUID). */
@@ -1004,22 +1041,47 @@ static bool transition(bool (*fn)(sp1_workout_t *, uint32_t), const char *what)
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "workout %s: %s (state %s)", what, ok ? "ok" : "rejected",
              sp1_state_name(state));
-    if (ok) overlay_post();
+    if (ok) {
+        overlay_post();
+        sp1_chowgym_ble_notify_state_change();
+    }
+    return ok;
+}
+
+static bool workout_start_with_src(sp1_session_src_t src)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool ok = sp1_workout_start(&s_workout, now_ms());
+    if (ok) {
+        s_session_src = src;
+        s_ble_done.active = false;
+    }
+    sp1_state_t state = s_workout.state;
+    xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "workout start (%s): %s (state %s)",
+             src == SP1_SRC_BLE_APP ? "app" : "puck",
+             ok ? "ok" : "rejected", sp1_state_name(state));
+    if (ok) {
+        s_started_epoch = (int64_t)time(NULL);
+        if (s_started_epoch < 1700000000) s_started_epoch = 0;
+        if (src == SP1_SRC_BLE_APP) {
+            s_flow = FLOW_NONE;
+            muse_state_set_asleep(false);
+        } else {
+            ESP_LOGI(TAG, "workout started for %s (%s)%s",
+                     s_athlete_name[0] ? s_athlete_name : "Guest",
+                     s_athlete_id[0] ? s_athlete_id : "(none)",
+                     s_athlete_is_guest ? " guest" : "");
+        }
+        overlay_post();
+        sp1_chowgym_ble_notify_state_change();
+    }
     return ok;
 }
 
 bool sp1_trampoline_workout_start(void)
 {
-    bool ok = transition(sp1_workout_start, "start");
-    if (ok) {
-        s_started_epoch = (int64_t)time(NULL);
-        if (s_started_epoch < 1700000000) s_started_epoch = 0;
-        ESP_LOGI(TAG, "workout started for %s (%s)%s",
-                 s_athlete_name[0] ? s_athlete_name : "Guest",
-                 s_athlete_id[0] ? s_athlete_id : "(none)",
-                 s_athlete_is_guest ? " guest" : "");
-    }
-    return ok;
+    return workout_start_with_src(SP1_SRC_PUCK);
 }
 bool sp1_trampoline_workout_pause(void)
 {
@@ -1029,15 +1091,124 @@ bool sp1_trampoline_workout_resume(void)
 {
     return transition(sp1_workout_resume, "resume");
 }
-bool sp1_trampoline_workout_stop(void)
+static bool workout_stop_with_reason(const char *reason)
 {
     sp1_session_t ended;
+    sp1_stats_t stats_snap;
+    uint32_t ble_elapsed_ms;
+    uint32_t now = now_ms();
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    bool ok = sp1_workout_stop(&s_workout, now_ms(), &ended);
+    stats_snap = s_workout.core.stats;
+    ble_elapsed_ms = s_workout.core.count > 0
+        ? s_workout.last_bounce_elapsed_ms
+        : sp1_workout_elapsed_ms(&s_workout, now);
+    bool ok = sp1_workout_stop(&s_workout, now, &ended);
     xSemaphoreGive(s_lock);
-    ESP_LOGI(TAG, "workout stop: %s", ok ? "ok" : "rejected (idle)");
-    if (ok) session_ended(&ended, "stop");
+    ESP_LOGI(TAG, "workout stop (%s): %s", reason, ok ? "ok" : "rejected (idle)");
+    if (ok) session_ended(&ended, reason, &stats_snap, ble_elapsed_ms);
     return ok;
+}
+bool sp1_trampoline_workout_stop(void)
+{
+    return workout_stop_with_reason("stop");
+}
+
+/* ---- ChowGym BLE entry points ---- */
+bool sp1_trampoline_ble_start(void)
+{
+    return workout_start_with_src(SP1_SRC_BLE_APP);
+}
+
+bool sp1_trampoline_ble_stop(void)
+{
+    return workout_stop_with_reason("app STOP");
+}
+
+bool sp1_trampoline_ble_pause(const char *why)
+{
+    bool ok = transition(sp1_workout_pause, why ? why : "app PAUSE");
+    return ok;
+}
+
+bool sp1_trampoline_ble_resume(void)
+{
+    return transition(sp1_workout_resume, "app RESUME");
+}
+
+void sp1_trampoline_ble_reset(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    sp1_workout_reset(&s_workout);
+    s_ble_done.active = false;
+    s_session_src = SP1_SRC_PUCK;
+    xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "workout reset to idle (BLE RESET — no sync)");
+    overlay_post();
+    sp1_chowgym_ble_notify_state_change();
+}
+
+void sp1_trampoline_ble_set_thresholds(uint16_t arm_mg, uint16_t trig_mg)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    sp1_workout_set_thresholds(&s_workout, arm_mg, trig_mg);
+    xSemaphoreGive(s_lock);
+}
+
+void sp1_trampoline_ble_set_lockout(uint16_t lockout_ms)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    sp1_workout_set_lockout(&s_workout, lockout_ms);
+    xSemaphoreGive(s_lock);
+}
+
+void sp1_trampoline_ble_snapshot(sp1_ble_snapshot_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!s_lock) {
+        out->wire_state = SP1_BLE_STATE_IDLE;
+        out->arm_mg = SP1_ARM_MG;
+        out->trig_mg = SP1_COUNT_MG;
+        out->lockout_ms = SP1_LOCKOUT_MS;
+        return;
+    }
+    uint32_t now = now_ms();
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    sp1_workout_get_tuning(&s_workout, &out->arm_mg, &out->trig_mg, &out->lockout_ms);
+    if (s_workout.state == SP1_COUNTING) {
+        out->wire_state = SP1_BLE_STATE_COUNTING;
+        out->count = s_workout.core.count;
+        out->elapsed_s = sp1_workout_elapsed_ms(&s_workout, now) / 1000u;
+        out->last_airtime_ms = s_workout.core.stats.last_airtime_ms;
+        out->last_peak_g_mg = s_workout.core.stats.last_peak_g_mg;
+        out->max_height_mm = s_workout.core.stats.max_height_mm;
+        out->max_peak_g_mg = s_workout.core.stats.max_peak_g_mg;
+    } else if (s_workout.state == SP1_PAUSED) {
+        out->wire_state = SP1_BLE_STATE_PAUSED;
+        out->count = s_workout.core.count;
+        out->elapsed_s = s_workout.accum_ms / 1000u;
+        out->last_airtime_ms = s_workout.core.stats.last_airtime_ms;
+        out->last_peak_g_mg = s_workout.core.stats.last_peak_g_mg;
+        out->max_height_mm = s_workout.core.stats.max_height_mm;
+        out->max_peak_g_mg = s_workout.core.stats.max_peak_g_mg;
+    } else if (s_ble_done.active) {
+        out->wire_state = SP1_BLE_STATE_DONE;
+        out->count = s_ble_done.count;
+        out->elapsed_s = s_ble_done.elapsed_ms / 1000u;
+        out->last_airtime_ms = s_ble_done.stats.last_airtime_ms;
+        out->last_peak_g_mg = s_ble_done.stats.last_peak_g_mg;
+        out->max_height_mm = s_ble_done.stats.max_height_mm;
+        out->max_peak_g_mg = s_ble_done.stats.max_peak_g_mg;
+    } else {
+        out->wire_state = SP1_BLE_STATE_IDLE;
+    }
+    xSemaphoreGive(s_lock);
+}
+
+bool sp1_trampoline_ble_priority(void)
+{
+    if (s_flow != FLOW_NONE) return true;
+    if (!s_lock) return false;
+    return sp1_trampoline_state() != SP1_IDLE;
 }
 
 void sp1_trampoline_status(sp1_status_t *out)
@@ -1117,22 +1288,42 @@ static void trampoline_task(void *arg)
         if (s_post_pending) overlay_post();  /* retry a post the mailbox refused */
         muse_motion_sample_t a;
         err = muse_qmi8658_read(&a);
-        if (err == ESP_ERR_NOT_FINISHED) continue;
         uint32_t now = now_ms();
+        if (err == ESP_ERR_NOT_FINISHED) {
+            sp1_chowgym_ble_on_sample(now, false, 0, 0, 0);
+            continue;
+        }
         if (err != ESP_OK) {
             if (++i2c_errors % 100 == 1)
                 ESP_LOGW(TAG, "IMU read error %s (total %u)",
                          esp_err_to_name(err), (unsigned)i2c_errors);
+            sp1_chowgym_ble_on_sample(now, false, 0, 0, 0);
             continue;
         }
         int32_t mag = sp1_magnitude_mg(a.x, a.y, a.z);
         sp1_session_t ended;
+        sp1_stats_t stats_snap;
+        uint32_t ble_elapsed_ms;
+        bool pause_expired = false;
         xSemaphoreTake(s_lock, portMAX_DELAY);
         s_accel = (sp1_accel_t){ a.x, a.y, a.z, mag, now }; s_accel_valid = true;
         sp1_state_t state = s_workout.state;
+        stats_snap = s_workout.core.stats;
+        ble_elapsed_ms = s_workout.core.count > 0
+            ? s_workout.last_bounce_elapsed_ms
+            : sp1_workout_elapsed_ms(&s_workout, now);
         unsigned ev = sp1_workout_update(&s_workout, mag, now, &ended);
         uint32_t count = s_workout.core.count;
+        if (state == SP1_PAUSED &&
+            (now - s_workout.paused_at_ms) >= SP1_PAUSE_AUTO_END_MS) {
+            pause_expired = true;
+        }
         xSemaphoreGive(s_lock);
+
+        if (pause_expired) {
+            (void)workout_stop_with_reason("paused 10 min");
+        }
+        sp1_chowgym_ble_on_sample(now, true, (int16_t)a.x, (int16_t)a.y, (int16_t)a.z);
 
         if (state == SP1_COUNTING &&
             (a.x > 3900 || a.x < -3900 || a.y > 3900 || a.y < -3900 ||
@@ -1144,7 +1335,9 @@ static void trampoline_task(void *arg)
             overlay_post();
             last_overlay_ms = now;
         }
-        if (ev & SP1_EV_SESSION_END) session_ended(&ended, "auto-end");
+        if (ev & SP1_EV_SESSION_END) {
+            session_ended(&ended, "auto-end", &stats_snap, ble_elapsed_ms);
+        }
         if (state != SP1_IDLE && now - last_overlay_ms >= 250) {
             overlay_post();  /* timer tick */
             last_overlay_ms = now;
