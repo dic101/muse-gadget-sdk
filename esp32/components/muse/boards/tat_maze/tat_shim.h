@@ -15,12 +15,18 @@ extern "C" {
 #define TAT_HUD_H        40
 #define TAT_PLAYFIELD_PX 368
 #define TAT_PLAYFIELD_Y  40
+#define TAT_PORTRAIT_PLAYFIELD_H (TAT_PANEL_H - TAT_HUD_H) /* 408 px (y=40..447, no bottom bar) */
 #define TAT_VIRTUAL_PX   466
 
 typedef enum {
     TAT_SCALE_233_TO_368 = 0, /* Option A: 233x233 canvas scaled 368/233 (~1.58x) */
     TAT_SCALE_184_EXACT_2X = 1, /* Option B: 184x184 canvas scaled exact 2x = 368 */
 } tat_scale_mode_t;
+
+typedef enum {
+    TAT_PRESENT_CIRCLE   = 0, /* 368x368 circular playfield at y=40..407, 40px top & bottom HUD */
+    TAT_PRESENT_PORTRAIT = 1, /* 368x408 full-portrait playfield at y=40..447, 40px top HUD only */
+} tat_present_mode_t;
 
 /* Single named IMU calibration constant for Waveshare ESP32-S3-Touch-AMOLED-1.8 (P1).
  * Verified on P1 hardware 2026-12-25 (tilt back -> north, toward -> south; L/R ok):
@@ -43,9 +49,12 @@ extern const tat_imu_cal_t TAT_IMU_CAL_WAVESHARE_S3_18;
 extern const tat_game_t tat_game_maze;
 extern const tat_game_t tat_game_pindrop;
 extern const tat_game_t tat_game_echo;
+extern const tat_game_t tat_game_jump;
 
-/* Lifecycle. fb368 must hold 368*368 uint16_t pixels in native RGB565 (LV_COLOR_FORMAT_RGB565). */
+/* Lifecycle. fb must hold 368*368 (circle) or 368*408 (portrait) uint16_t pixels in RGB565. */
 bool tat_shim_init(const tat_game_t *game, uint16_t *fb368, tat_scale_mode_t mode);
+bool tat_shim_init_ex(const tat_game_t *game, uint16_t *fb,
+                      tat_scale_mode_t mode, tat_present_mode_t present);
 void tat_shim_step(float dt);
 void tat_shim_shutdown(void);
 #ifdef TAT_HOST_BUILD
@@ -54,6 +63,7 @@ typedef void (*tat_host_save_cb_t)(const char *ns, const char *key, int val);
 void tat_shim_host_set_save_file(const char *path);
 void tat_shim_host_set_assets(const uint8_t *ball, size_t ball_len,
                               const uint8_t *flag, size_t flag_len);
+void tat_shim_host_set_game_assets(const tat_asset_t *assets, int count);
 void tat_shim_host_set_tone_cb(tat_host_tone_cb_t cb);
 void tat_shim_host_set_save_cb(tat_host_save_cb_t cb);
 void tat_shim_host_preload_kv(const char *ns, const char *key, int val);
@@ -75,6 +85,9 @@ int  tat_shim_best(void);
 uint32_t tat_shim_tone_count(void);
 uint32_t tat_shim_hud_ignored_count(void);
 int  tat_shim_canvas_width(void);
+int  tat_shim_canvas_height(const tat_canvas_t *c); /* NULL -> last created canvas */
+int  tat_shim_fb_height(void);                      /* 368 in circle, 408 in portrait */
+tat_present_mode_t tat_shim_present_mode(void);
 const uint8_t *tat_shim_canvas_pixels(void);
 uint16_t tat_shim_canvas_palette_rgb565(uint8_t idx);
 void tat_shim_set_time_us(int64_t now_us); /* optional override for host tests; -1 = system clock */

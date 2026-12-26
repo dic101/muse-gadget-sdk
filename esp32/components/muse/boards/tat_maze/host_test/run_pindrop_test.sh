@@ -7,6 +7,7 @@ cc -O2 -Wall -Wextra -DTAT_HOST_BUILD -Dtat_game=tat_game_pindrop \
     -I"$SCRIPT_DIR/../include" -I"$SCRIPT_DIR/.." \
     "$SCRIPT_DIR/pindrop_host_main.c" \
     "$SCRIPT_DIR/../tat_shim.c" \
+    "$SCRIPT_DIR/../tat_audio.c" \
     "$SCRIPT_DIR/../tat_font5x7.c" \
     "$SCRIPT_DIR/../tat_png.c" \
     "$SCRIPT_DIR/../vendor/pindrop/pindrop.c" \

@@ -90,9 +90,12 @@ static struct {
     uint16_t *fb;
     const tat_game_t *game;
     tat_scale_mode_t mode;
+    tat_present_mode_t present;
+    int fb_h;
     uint16_t x_lut[TAT_PLAYFIELD_PX];
-    uint16_t y_lut[TAT_PLAYFIELD_PX];
+    uint16_t y_lut[TAT_PANEL_H];
     int lut_cv_w;
+    int lut_cv_h;
 
     tat_input_t input;
     tat_gestures_t ges;
@@ -142,16 +145,26 @@ static inline bool vrect_hit(vrect_t r, int px, int py)
     return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
 }
 
-static void build_lut(int cv_w)
+static void build_lut(int cv_w, int cv_h)
 {
-    if (cv_w <= 0) return;
+    if (cv_w <= 0 || cv_h <= 0 || s.fb_h <= 0) return;
     for (int i = 0; i < TAT_PLAYFIELD_PX; i++) {
         int src = (i * cv_w) / TAT_PLAYFIELD_PX;
         if (src >= cv_w) src = cv_w - 1;
         s.x_lut[i] = (uint16_t)src;
+    }
+    for (int i = 0; i < s.fb_h; i++) {
+        int src = (i * cv_h) / s.fb_h;
+        if (src >= cv_h) src = cv_h - 1;
         s.y_lut[i] = (uint16_t)src;
     }
     s.lut_cv_w = cv_w;
+    s.lut_cv_h = cv_h;
+}
+
+static inline int menu_y_offset(void)
+{
+    return (s.present == TAT_PRESENT_PORTRAIT) ? (s.fb_h - TAT_PLAYFIELD_PX) / 2 : 0;
 }
 
 static inline bool in_circle(int x, int y)
@@ -166,21 +179,27 @@ static inline bool in_circle(int x, int y)
 static void fb_fill_vrect(int vx, int vy, int vw, int vh, tat_color_t col)
 {
     if (!s.fb) return;
+    const int y_off = menu_y_offset();
+    const bool portrait = (s.present == TAT_PRESENT_PORTRAIT);
     int x0 = (vx * TAT_PLAYFIELD_PX) / TAT_VIRTUAL_PX;
-    int y0 = (vy * TAT_PLAYFIELD_PX) / TAT_VIRTUAL_PX;
+    int y0 = (vy * TAT_PLAYFIELD_PX) / TAT_VIRTUAL_PX + y_off;
     int x1 = ((vx + vw) * TAT_PLAYFIELD_PX + TAT_VIRTUAL_PX - 1) / TAT_VIRTUAL_PX;
-    int y1 = ((vy + vh) * TAT_PLAYFIELD_PX + TAT_VIRTUAL_PX - 1) / TAT_VIRTUAL_PX;
+    int y1 = ((vy + vh) * TAT_PLAYFIELD_PX + TAT_VIRTUAL_PX - 1) / TAT_VIRTUAL_PX + y_off;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > TAT_PLAYFIELD_PX) x1 = TAT_PLAYFIELD_PX;
-    if (y1 > TAT_PLAYFIELD_PX) y1 = TAT_PLAYFIELD_PX;
+    if (y1 > s.fb_h) y1 = s.fb_h;
     for (int y = y0; y < y1; y++) {
-        int dy = y - CIRCLE_CY;
-        int d2y = dy * dy;
         uint16_t *row = s.fb + y * TAT_PLAYFIELD_PX;
-        for (int x = x0; x < x1; x++) {
-            int dx = x - CIRCLE_CX;
-            if (dx * dx + d2y <= CIRCLE_R * CIRCLE_R) row[x] = col;
+        if (portrait) {
+            for (int x = x0; x < x1; x++) row[x] = col;
+        } else {
+            int dy = y - CIRCLE_CY;
+            int d2y = dy * dy;
+            for (int x = x0; x < x1; x++) {
+                int dx = x - CIRCLE_CX;
+                if (dx * dx + d2y <= CIRCLE_R * CIRCLE_R) row[x] = col;
+            }
         }
     }
 }
@@ -228,10 +247,21 @@ static size_t s_host_ball_len = 0;
 static const uint8_t *s_host_flag = NULL;
 static size_t s_host_flag_len = 0;
 static tat_asset_t s_host_assets[2];
+static const tat_asset_t *s_host_game_assets = NULL;
+static int s_host_game_asset_count = 0;
 /* Satisfy extern const tat_asset_t tat_assets[] referenced by maze.c. */
 const tat_asset_t tat_assets[2] = {
     {"ball.png", NULL, NULL},
     {"flag.png", NULL, NULL},
+};
+/* Satisfy extern const tat_asset_t tat_assets_jump[] referenced by jump.c. */
+const tat_asset_t tat_assets_jump[6] = {
+    {"clouds.png", NULL, NULL},
+    {"hopper.png", NULL, NULL},
+    {"ledges.png", NULL, NULL},
+    {"monster.png", NULL, NULL},
+    {"shot.png", NULL, NULL},
+    {"spring.png", NULL, NULL},
 };
 void tat_shim_host_set_assets(const uint8_t *ball, size_t ball_len,
                               const uint8_t *flag, size_t flag_len)
@@ -247,6 +277,11 @@ void tat_shim_host_set_assets(const uint8_t *ball, size_t ball_len,
     s_host_assets[1].data = flag;
     s_host_assets[1].end = flag + flag_len;
 }
+void tat_shim_host_set_game_assets(const tat_asset_t *assets, int count)
+{
+    s_host_game_assets = assets;
+    s_host_game_asset_count = (assets && count > 0) ? count : 0;
+}
 #else
 extern const uint8_t _binary_ball_png_start[];
 extern const uint8_t _binary_ball_png_end[];
@@ -256,6 +291,28 @@ extern const uint8_t _binary_flag_png_end[];
 const tat_asset_t tat_assets[2] = {
     {"ball.png", _binary_ball_png_start, _binary_ball_png_end},
     {"flag.png", _binary_flag_png_start, _binary_flag_png_end},
+};
+
+extern const uint8_t _binary_clouds_png_start[];
+extern const uint8_t _binary_clouds_png_end[];
+extern const uint8_t _binary_hopper_png_start[];
+extern const uint8_t _binary_hopper_png_end[];
+extern const uint8_t _binary_ledges_png_start[];
+extern const uint8_t _binary_ledges_png_end[];
+extern const uint8_t _binary_monster_png_start[];
+extern const uint8_t _binary_monster_png_end[];
+extern const uint8_t _binary_shot_png_start[];
+extern const uint8_t _binary_shot_png_end[];
+extern const uint8_t _binary_spring_png_start[];
+extern const uint8_t _binary_spring_png_end[];
+
+const tat_asset_t tat_assets_jump[6] = {
+    {"clouds.png", _binary_clouds_png_start, _binary_clouds_png_end},
+    {"hopper.png", _binary_hopper_png_start, _binary_hopper_png_end},
+    {"ledges.png", _binary_ledges_png_start, _binary_ledges_png_end},
+    {"monster.png", _binary_monster_png_start, _binary_monster_png_end},
+    {"shot.png", _binary_shot_png_start, _binary_shot_png_end},
+    {"spring.png", _binary_spring_png_start, _binary_spring_png_end},
 };
 #endif
 
@@ -332,22 +389,25 @@ static tat_canvas_t *api_canvas_create(int scale, int size)
     if (scale < 2) scale = 2;
     if (scale > 3) scale = 3;
     int ref_w = (s.mode == TAT_SCALE_184_EXACT_2X) ? TAT_PLAYFIELD_PX : TAT_VIRTUAL_PX;
-    int dim = size > 0 ? size : (ref_w + scale - 1) / scale;
+    int dim_w = size > 0 ? size : (ref_w + scale - 1) / scale;
+    int dim_h = (s.present == TAT_PRESENT_PORTRAIT && size == 0)
+        ? (int)lroundf((float)dim_w * (float)s.fb_h / (float)TAT_PLAYFIELD_PX)
+        : dim_w;
     tat_canvas_t *c = (tat_canvas_t *)shim_psram_alloc(sizeof(tat_canvas_t));
     if (!c) return NULL;
     memset(c, 0, sizeof(*c));
     c->scale = scale;
-    c->w = dim;
-    c->h = dim;
-    c->px = (uint8_t *)shim_psram_alloc((size_t)dim * (size_t)dim);
+    c->w = dim_w;
+    c->h = dim_h;
+    c->px = (uint8_t *)shim_psram_alloc((size_t)dim_w * (size_t)dim_h);
     if (!c->px) {
         shim_psram_free(c);
         return NULL;
     }
-    memset(c->px, 0, (size_t)dim * (size_t)dim);
+    memset(c->px, 0, (size_t)dim_w * (size_t)dim_h);
     c->pal[0] = pack_rgb565(0, 0, 0);
     c->used = 1;
-    build_lut(dim);
+    build_lut(dim_w, dim_h);
     s.last_cv = c;
     for (int i = 0; i < MAX_CANVASES; i++) {
         if (!s.canvases[i]) {
@@ -355,8 +415,9 @@ static tat_canvas_t *api_canvas_create(int scale, int size)
             break;
         }
     }
-    api_log("canvas %dx%d (mode=%s)", dim, dim,
-            s.mode == TAT_SCALE_184_EXACT_2X ? "184@2x" : "233@1.58x");
+    api_log("canvas %dx%d (mode=%s, present=%s)", dim_w, dim_h,
+            s.mode == TAT_SCALE_184_EXACT_2X ? "184@2x" : "233@1.58x",
+            s.present == TAT_PRESENT_PORTRAIT ? "portrait" : "circle");
     return c;
 }
 
@@ -652,7 +713,19 @@ static void api_canvas_sprite_scaled(tat_canvas_t *c, tat_sheet_t *sh, int frame
 static void api_canvas_present(tat_canvas_t *c)
 {
     if (!c || !c->px || !s.fb) return;
-    if (s.lut_cv_w != c->w) build_lut(c->w);
+    if (s.lut_cv_w != c->w || s.lut_cv_h != c->h) build_lut(c->w, c->h);
+
+    if (s.present == TAT_PRESENT_PORTRAIT) {
+        for (int y = 0; y < s.fb_h; y++) {
+            int sy = s.y_lut[y];
+            const uint8_t *src = c->px + sy * c->w;
+            uint16_t *dst = s.fb + y * TAT_PLAYFIELD_PX;
+            for (int x = 0; x < TAT_PLAYFIELD_PX; x++) {
+                dst[x] = c->pal[src[s.x_lut[x]]];
+            }
+        }
+        return;
+    }
 
     for (int y = 0; y < TAT_PLAYFIELD_PX; y++) {
         int sy = s.y_lut[y];
@@ -750,9 +823,16 @@ static void api_menu_draw(const tat_menu_row_t *rows, int count, const char *tit
     const tat_color_t val_d = api_ui_color(TAT_UI_VALUE);
     const tat_color_t go    = api_ui_color(TAT_UI_GO);
 
-    for (int y = 0; y < TAT_PLAYFIELD_PX; y++) {
-        uint16_t *row = s.fb + y * TAT_PLAYFIELD_PX;
-        for (int x = 0; x < TAT_PLAYFIELD_PX; x++) row[x] = in_circle(x, y) ? scrim : 0;
+    if (s.present == TAT_PRESENT_PORTRAIT) {
+        for (int y = 0; y < s.fb_h; y++) {
+            uint16_t *row = s.fb + y * TAT_PLAYFIELD_PX;
+            for (int x = 0; x < TAT_PLAYFIELD_PX; x++) row[x] = scrim;
+        }
+    } else {
+        for (int y = 0; y < TAT_PLAYFIELD_PX; y++) {
+            uint16_t *row = s.fb + y * TAT_PLAYFIELD_PX;
+            for (int x = 0; x < TAT_PLAYFIELD_PX; x++) row[x] = in_circle(x, y) ? scrim : 0;
+        }
     }
 
     const char *t = title ? title : "PAUSED";
@@ -974,6 +1054,14 @@ static const void *api_asset(const char *name, size_t *len)
         return NULL;
     }
 #ifdef TAT_HOST_BUILD
+    if (s_host_game_assets && s_host_game_asset_count > 0) {
+        for (int i = 0; i < s_host_game_asset_count; i++) {
+            if (s_host_game_assets[i].name && strcmp(s_host_game_assets[i].name, name) == 0) {
+                if (len) *len = (size_t)(s_host_game_assets[i].end - s_host_game_assets[i].data);
+                return s_host_game_assets[i].data;
+            }
+        }
+    }
     if (s.game->id && strcmp(s.game->id, "maze") == 0) {
         for (int i = 0; i < 2; i++) {
             if (s_host_assets[i].name && strcmp(s_host_assets[i].name, name) == 0) {
@@ -1077,13 +1165,21 @@ void tat_shim_host_set_save_file(const char *path)
 
 bool tat_shim_init(const tat_game_t *game, uint16_t *fb368, tat_scale_mode_t mode)
 {
-    if (!game || !fb368) return false;
+    return tat_shim_init_ex(game, fb368, mode, TAT_PRESENT_CIRCLE);
+}
+
+bool tat_shim_init_ex(const tat_game_t *game, uint16_t *fb,
+                      tat_scale_mode_t mode, tat_present_mode_t present)
+{
+    if (!game || !fb) return false;
     uint32_t keep_seed = s.rng_seed;
     int64_t keep_time = s.time_override_us;
     memset(&s, 0, sizeof(s));
     s.game = game;
-    s.fb = fb368;
+    s.fb = fb;
     s.mode = mode;
+    s.present = present;
+    s.fb_h = (present == TAT_PRESENT_PORTRAIT) ? TAT_PORTRAIT_PLAYFIELD_H : TAT_PLAYFIELD_PX;
     s.volume = 2;
     s.best_cached = 1;
     s.rng_seed = keep_seed;
@@ -1099,7 +1195,7 @@ bool tat_shim_init(const tat_game_t *game, uint16_t *fb368, tat_scale_mode_t mod
         host_kv_load();
     }
 #endif
-    memset(fb368, 0, (size_t)TAT_PLAYFIELD_PX * TAT_PLAYFIELD_PX * sizeof(uint16_t));
+    memset(fb, 0, (size_t)TAT_PLAYFIELD_PX * (size_t)s.fb_h * sizeof(uint16_t));
 
     if (game->magic != TAT_GAME_MAGIC ||
         game->api_major != TAT_API_MAJOR ||
@@ -1132,21 +1228,29 @@ void tat_shim_set_tilt_g(float ax, float ay, float az)
 
 void tat_shim_touch_screen(bool down, int32_t screen_x, int32_t screen_y, int64_t now_us)
 {
+    const int32_t max_y = TAT_PLAYFIELD_Y + s.fb_h;
     if (down && !s.touch_cur_down) {
-        /* Reject touches starting in the top or bottom 40px HUD bars. */
-        if (screen_y < TAT_PLAYFIELD_Y || screen_y >= TAT_PLAYFIELD_Y + TAT_PLAYFIELD_PX) {
+        /* Reject touches starting in the host HUD bar(s). Portrait mode has no bottom bar. */
+        if (screen_y < TAT_PLAYFIELD_Y || screen_y >= max_y) {
             s.hud_ignored++;
             return;
         }
     }
     if (!down && !s.touch_cur_down) {
-        if (screen_y < TAT_PLAYFIELD_Y || screen_y >= TAT_PLAYFIELD_Y + TAT_PLAYFIELD_PX) {
+        if (screen_y < TAT_PLAYFIELD_Y || screen_y >= max_y) {
             return;
         }
     }
     int32_t py = screen_y - TAT_PLAYFIELD_Y;
-    if (py < 0) py = 0;
-    if (py >= TAT_PLAYFIELD_PX) py = TAT_PLAYFIELD_PX - 1;
+    if (s.present == TAT_PRESENT_PORTRAIT && s.menu_open) {
+        /* Align touch hit-boxes 1:1 with the vertically centered pause menu. */
+        py -= menu_y_offset();
+        if (py < 0) py = 0;
+        if (py >= TAT_PLAYFIELD_PX) py = TAT_PLAYFIELD_PX - 1;
+    } else {
+        if (py < 0) py = 0;
+        if (py >= s.fb_h) py = s.fb_h - 1;
+    }
     int32_t px = screen_x;
     if (px < 0) px = 0;
     if (px >= TAT_PLAYFIELD_PX) px = TAT_PLAYFIELD_PX - 1;
@@ -1275,5 +1379,12 @@ int  tat_shim_best(void)           { return s.best_cached; }
 uint32_t tat_shim_tone_count(void) { return s.tone_count; }
 uint32_t tat_shim_hud_ignored_count(void) { return s.hud_ignored; }
 int  tat_shim_canvas_width(void)   { return s.last_cv ? s.last_cv->w : 0; }
+int  tat_shim_canvas_height(const tat_canvas_t *c)
+{
+    const tat_canvas_t *cv = c ? c : s.last_cv;
+    return cv ? cv->h : 0;
+}
+int  tat_shim_fb_height(void)      { return s.fb_h; }
+tat_present_mode_t tat_shim_present_mode(void) { return s.present; }
 const uint8_t *tat_shim_canvas_pixels(void) { return s.last_cv ? s.last_cv->px : NULL; }
 uint16_t tat_shim_canvas_palette_rgb565(uint8_t idx) { return s.last_cv ? s.last_cv->pal[idx] : 0; }

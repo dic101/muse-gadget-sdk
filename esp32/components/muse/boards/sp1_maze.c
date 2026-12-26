@@ -32,6 +32,7 @@ static lv_timer_t *s_timer;
 static int64_t s_last_us;
 static bool s_last_menu_open;
 static int s_last_best;
+static bool s_best_unit_m;
 static lv_point_t s_pause_press_pt;
 static lv_point_t s_exit_press_pt;
 
@@ -92,7 +93,11 @@ static void sync_hud_labels(void)
     int best = tat_shim_best();
     if (best != s_last_best && s_best_lbl) {
         s_last_best = best;
-        lv_label_set_text_fmt(s_best_lbl, "BEST %d", best);
+        if (s_best_unit_m) {
+            lv_label_set_text_fmt(s_best_lbl, "BEST %d M", best);
+        } else {
+            lv_label_set_text_fmt(s_best_lbl, "BEST %d", best);
+        }
     }
 }
 
@@ -131,24 +136,27 @@ static void maze_tick_cb(lv_timer_t *t)
     if (s_playfield) lv_obj_invalidate(s_playfield);
 }
 
-static void sp1_tat_open(const tat_game_t *game)
+static void sp1_tat_open(const tat_game_t *game, tat_present_mode_t present)
 {
     if (!game || atomic_load(&s_open)) return;
 
-    size_t fb_bytes = (size_t)TAT_PLAYFIELD_PX * TAT_PLAYFIELD_PX * sizeof(uint16_t);
+    const bool portrait = (present == TAT_PRESENT_PORTRAIT);
+    const int fb_h = portrait ? TAT_PORTRAIT_PLAYFIELD_H : TAT_PLAYFIELD_PX;
+    size_t fb_bytes = (size_t)TAT_PLAYFIELD_PX * (size_t)fb_h * sizeof(uint16_t);
     s_fb = (uint16_t *)heap_caps_malloc(fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_fb) {
         ESP_LOGE(TAG, "PSRAM alloc failed (%u B)", (unsigned)fb_bytes);
         return;
     }
 
-    if (!tat_shim_init(game, s_fb, TAT_SCALE_233_TO_368)) {
-        ESP_LOGE(TAG, "tat_shim_init(%s) failed", game->id ? game->id : "?");
+    if (!tat_shim_init_ex(game, s_fb, TAT_SCALE_233_TO_368, present)) {
+        ESP_LOGE(TAG, "tat_shim_init_ex(%s) failed", game->id ? game->id : "?");
         heap_caps_free(s_fb);
         s_fb = NULL;
         return;
     }
 
+    s_best_unit_m = portrait;
     atomic_store(&s_exit_req, false);
     atomic_store(&s_pwr_click, false);
     atomic_store(&s_keep_awake, false);
@@ -162,7 +170,9 @@ static void sp1_tat_open(const tat_game_t *game)
     lv_obj_remove_flag(s_overlay, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_CLICKABLE);
 
-    /* Top 40px HUD bar: PAUSE | MARBLE MAZE | EXIT */
+    /* Top 40px HUD bar:
+     *   circle:   PAUSE (108) | TITLE          | EXIT (108)
+     *   portrait: PAUSE (96)  | TITLE / BEST M | EXIT (96)  (no bottom dead bar) */
     lv_obj_t *top = lv_obj_create(s_overlay);
     lv_obj_remove_style_all(top);
     lv_obj_set_size(top, TAT_PANEL_W, TAT_HUD_H);
@@ -175,9 +185,10 @@ static void sp1_tat_open(const tat_game_t *game)
     lv_obj_remove_flag(top, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(top, LV_OBJ_FLAG_CLICKABLE);
 
+    const int btn_w = portrait ? 96 : 108;
     lv_obj_t *pause_btn = lv_button_create(top);
     lv_obj_add_flag(pause_btn, LV_OBJ_FLAG_PRESS_LOCK);
-    lv_obj_set_size(pause_btn, 108, 34);
+    lv_obj_set_size(pause_btn, btn_w, 34);
     lv_obj_set_pos(pause_btn, 4, 3);
     lv_obj_set_ext_click_area(pause_btn, 4);
     lv_obj_set_style_bg_color(pause_btn, lv_color_hex(0x1f2b3a), 0);
@@ -199,12 +210,22 @@ static void sp1_tat_open(const tat_game_t *game)
     lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(title, lv_color_make(game->accent_r, game->accent_g, game->accent_b), 0);
     lv_obj_remove_flag(title, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(title, LV_ALIGN_CENTER, 0, 0);
+    if (portrait) {
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 2);
+        s_best_lbl = lv_label_create(top);
+        lv_label_set_text_fmt(s_best_lbl, "BEST %d M", tat_shim_best());
+        lv_obj_set_style_text_font(s_best_lbl, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(s_best_lbl, lv_color_hex(0x8ecae6), 0);
+        lv_obj_remove_flag(s_best_lbl, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_align(s_best_lbl, LV_ALIGN_BOTTOM_MID, 0, -2);
+    } else {
+        lv_obj_align(title, LV_ALIGN_CENTER, 0, 0);
+    }
 
     lv_obj_t *exit_btn = lv_button_create(top);
     lv_obj_add_flag(exit_btn, LV_OBJ_FLAG_PRESS_LOCK);
-    lv_obj_set_size(exit_btn, 108, 34);
-    lv_obj_set_pos(exit_btn, TAT_PANEL_W - 112, 3);
+    lv_obj_set_size(exit_btn, btn_w, 34);
+    lv_obj_set_pos(exit_btn, TAT_PANEL_W - (btn_w + 4), 3);
     lv_obj_set_ext_click_area(exit_btn, 4);
     lv_obj_set_style_bg_color(exit_btn, lv_color_hex(0x3a1e24), 0);
     lv_obj_set_style_border_color(exit_btn, lv_color_hex(0x7a3440), 0);
@@ -220,12 +241,12 @@ static void sp1_tat_open(const tat_game_t *game)
     lv_obj_remove_flag(exit_lbl, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_center(exit_lbl);
 
-    /* Center 368x368 circular playfield at y=40..407 */
+    /* Playfield: 368x368 circle at y=40..407, or 368x408 full portrait at y=40..447. */
     s_fb_dsc = (lv_image_dsc_t){
         .header.magic = LV_IMAGE_HEADER_MAGIC,
         .header.cf = LV_COLOR_FORMAT_RGB565,
         .header.w = TAT_PLAYFIELD_PX,
-        .header.h = TAT_PLAYFIELD_PX,
+        .header.h = (uint32_t)fb_h,
         .header.stride = TAT_PLAYFIELD_PX * sizeof(uint16_t),
         .data_size = (uint32_t)fb_bytes,
         .data = (const uint8_t *)s_fb,
@@ -233,7 +254,7 @@ static void sp1_tat_open(const tat_game_t *game)
     s_playfield = lv_image_create(s_overlay);
     lv_image_set_src(s_playfield, &s_fb_dsc);
     lv_obj_set_pos(s_playfield, 0, TAT_PLAYFIELD_Y);
-    lv_obj_set_size(s_playfield, TAT_PLAYFIELD_PX, TAT_PLAYFIELD_PX);
+    lv_obj_set_size(s_playfield, TAT_PLAYFIELD_PX, fb_h);
     lv_obj_remove_flag(s_playfield, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_playfield, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_playfield, playfield_touch_cb, LV_EVENT_PRESSED, NULL);
@@ -241,32 +262,34 @@ static void sp1_tat_open(const tat_game_t *game)
     lv_obj_add_event_cb(s_playfield, playfield_touch_cb, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(s_playfield, playfield_touch_cb, LV_EVENT_PRESS_LOST, NULL);
 
-    /* Bottom 40px HUD bar: BEST N | SWIPE L: MENU  BOOT: EXIT */
-    lv_obj_t *bot = lv_obj_create(s_overlay);
-    lv_obj_remove_style_all(bot);
-    lv_obj_set_size(bot, TAT_PANEL_W, TAT_HUD_H);
-    lv_obj_set_pos(bot, 0, TAT_PLAYFIELD_Y + TAT_PLAYFIELD_PX);
-    lv_obj_set_style_bg_color(bot, lv_color_hex(0x141c26), 0);
-    lv_obj_set_style_bg_opa(bot, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(bot, lv_color_hex(0x2a3a4a), 0);
-    lv_obj_set_style_border_side(bot, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_border_width(bot, 1, 0);
-    lv_obj_remove_flag(bot, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(bot, LV_OBJ_FLAG_CLICKABLE);
+    if (!portrait) {
+        /* Bottom 40px HUD bar (circle/letterbox games only): BEST N | SWIPE L: MENU  BOOT: EXIT */
+        lv_obj_t *bot = lv_obj_create(s_overlay);
+        lv_obj_remove_style_all(bot);
+        lv_obj_set_size(bot, TAT_PANEL_W, TAT_HUD_H);
+        lv_obj_set_pos(bot, 0, TAT_PLAYFIELD_Y + TAT_PLAYFIELD_PX);
+        lv_obj_set_style_bg_color(bot, lv_color_hex(0x141c26), 0);
+        lv_obj_set_style_bg_opa(bot, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(bot, lv_color_hex(0x2a3a4a), 0);
+        lv_obj_set_style_border_side(bot, LV_BORDER_SIDE_TOP, 0);
+        lv_obj_set_style_border_width(bot, 1, 0);
+        lv_obj_remove_flag(bot, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(bot, LV_OBJ_FLAG_CLICKABLE);
 
-    s_best_lbl = lv_label_create(bot);
-    lv_label_set_text_fmt(s_best_lbl, "BEST %d", tat_shim_best());
-    lv_obj_set_style_text_font(s_best_lbl, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(s_best_lbl, lv_color_hex(0x8ecae6), 0);
-    lv_obj_remove_flag(s_best_lbl, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(s_best_lbl, LV_ALIGN_LEFT_MID, 12, 0);
+        s_best_lbl = lv_label_create(bot);
+        lv_label_set_text_fmt(s_best_lbl, "BEST %d", tat_shim_best());
+        lv_obj_set_style_text_font(s_best_lbl, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(s_best_lbl, lv_color_hex(0x8ecae6), 0);
+        lv_obj_remove_flag(s_best_lbl, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_align(s_best_lbl, LV_ALIGN_LEFT_MID, 12, 0);
 
-    lv_obj_t *hint = lv_label_create(bot);
-    lv_label_set_text(hint, "SWIPE L: MENU  BOOT: EXIT");
-    lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(hint, lv_color_hex(0x8aa0b4), 0);
-    lv_obj_remove_flag(hint, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(hint, LV_ALIGN_RIGHT_MID, -12, 0);
+        lv_obj_t *hint = lv_label_create(bot);
+        lv_label_set_text(hint, "SWIPE L: MENU  BOOT: EXIT");
+        lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(hint, lv_color_hex(0x8aa0b4), 0);
+        lv_obj_remove_flag(hint, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_align(hint, LV_ALIGN_RIGHT_MID, -12, 0);
+    }
 
     s_last_menu_open = false;
     s_last_best = tat_shim_best();
@@ -278,14 +301,15 @@ static void sp1_tat_open(const tat_game_t *game)
     /* Draw initial frame immediately. */
     tat_shim_step(1.0f / 60.0f);
     s_timer = lv_timer_create(maze_tick_cb, 16, NULL);
-    ESP_LOGI(TAG, "opened %s (fb=%u B PSRAM, canvas=%dx%d)",
-             game->id ? game->id : "?", (unsigned)fb_bytes,
-             tat_shim_canvas_width(), tat_shim_canvas_width());
+    ESP_LOGI(TAG, "opened %s (present=%s, fb=%u B PSRAM, canvas=%dx%d)",
+             game->id ? game->id : "?", portrait ? "portrait" : "circle",
+             (unsigned)fb_bytes, tat_shim_canvas_width(), tat_shim_canvas_height(NULL));
 }
 
-void sp1_maze_open(void)    { sp1_tat_open(&tat_game_maze); }
-void sp1_pindrop_open(void) { sp1_tat_open(&tat_game_pindrop); }
-void sp1_echo_open(void)    { sp1_tat_open(&tat_game_echo); }
+void sp1_maze_open(void)    { sp1_tat_open(&tat_game_maze, TAT_PRESENT_CIRCLE); }
+void sp1_pindrop_open(void) { sp1_tat_open(&tat_game_pindrop, TAT_PRESENT_CIRCLE); }
+void sp1_echo_open(void)    { sp1_tat_open(&tat_game_echo, TAT_PRESENT_CIRCLE); }
+void sp1_jump_open(void)    { sp1_tat_open(&tat_game_jump, TAT_PRESENT_PORTRAIT); }
 
 void sp1_maze_close(void)
 {

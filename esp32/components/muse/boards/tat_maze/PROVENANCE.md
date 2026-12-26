@@ -31,6 +31,25 @@
   - `vendor/echo/icon.png` <- `games/echo/icon.png` (1,491 B, kept for provenance; not embedded)
   - No assets folder upstream.
 
+## Sky Jump (`dic101/puck-lab#21`, added 2026-12-25)
+- Vendored from `PartiallyFrozen/tilt-a-tron` @ `e859d481604b86eeb40def6be552b4338ed0f21e` (MIT, Copyright (c) 2026 PartiallyFrozen):
+  - `vendor/jump/game.json` <- `games/jump/game.json` (164 B, verbatim)
+  - `vendor/jump/icon.png` <- `games/jump/icon.png` (1,870 B, kept for provenance; not embedded)
+  - `vendor/jump/assets/clouds.png` (169 B, 40x8 RGBA, embedded)
+  - `vendor/jump/assets/hopper.png` (455 B, 60x22 RGBA, embedded)
+  - `vendor/jump/assets/ledges.png` (335 B, 90x7 RGBA, embedded)
+  - `vendor/jump/assets/monster.png` (343 B, 36x16 RGBA, embedded)
+  - `vendor/jump/assets/shot.png` (92 B, 4x4 RGBA, embedded)
+  - `vendor/jump/assets/spring.png` (130 B, 12x7 RGBA, embedded)
+- Local modifications in `vendor/jump/jump.c` (compiled with `-Dtat_game=tat_game_jump -Dtat_assets=tat_assets_jump`; base 27,678 B; **physics, ledge behavior, gap formula, and difficulty ramp untouched**; every edit cites `dic101/puck-lab#21 geometry ruling`):
+  1. Extern declaration `tat_shim_canvas_height(const tat_canvas_t *c)` (keeps vendored `tat_api.h` untouched).
+  2. `jump_begin()`: `g.H = ch > 0 ? ch : g.W;` (173 in portrait mode, 156 in circle mode).
+  3. `new_game()`: `g.cam = -29.0f;` (keeps ground 29 canvas px above bottom edge: y=127 on 156, y=144 on 173).
+  4. `step()`: `player_line = (g.H > g.W) ? (g.H * PLAYER_LINE) / 156 : PLAYER_LINE;` (preserves ~51% vertical camera anchor: 88 on 173, 79 on 156).
+  5. `draw_hud()`: when `g.H > g.W`, stacks score (`y=8`) and `BEST` (`y=18`) at top with no bottom dead bar; keeps upstream `y=11`/`142` in circle mode.
+  6. `banner()`: vertically centers banner at `g.H / 2 - 10` when `g.H > g.W`; keeps `68` in circle mode.
+- Dual-presentation shim update (`tat_shim.{h,c}`, `sp1_maze.{h,c}`): adds `TAT_PRESENT_CIRCLE` (368x368 circular mask + top/bottom 40px HUD) and `TAT_PRESENT_PORTRAIT` (368x408 unmasked + top 40px HUD only, no bottom dead bar) plus multi-game `tat_assets_jump[6]`. Earlier games remain on `TAT_PRESENT_CIRCLE` unchanged.
+
 ## P1 Hardware Conventions (verified on device 2026-12-25)
 - **IMU -> screen mapping** (single source of truth `TAT_IMU_CAL_WAVESHARE_S3_18` in
   `tat_shim.c`; **all future P1 games/features must follow this**):
